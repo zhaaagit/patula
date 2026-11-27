@@ -1,0 +1,5 @@
+# Salin ke .dev.vars lalu isi nilainya. JANGAN commit .dev.vars.
+GOOGLE_SA_EMAIL=
+GOOGLE_SA_PRIVATE_KEY=
+SHEET_ID=
+SESSION_SECRET=

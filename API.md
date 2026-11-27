@@ -1,0 +1,512 @@
+# API.md — Kontrak API Patula.co
+
+Sumber: PRD §11. Dokumen ini adalah **kontrak antara backend (A1) dan frontend (A1 & A2)**. Bentuk JSON di sini sudah diikuti oleh `src/lib/api.js` dan data tiruan `src/lib/mock.js`. Kalau ada perubahan, A1 memperbarui dokumen ini dan mencatatnya di `NOTES-A2.md`.
+
+## Konvensi umum
+
+| Hal | Aturan |
+| --- | --- |
+| Base URL | `/api` (domain yang sama dengan frontend) |
+| Format | JSON (`Content-Type: application/json`), kecuali upload (multipart) dan foto (biner) |
+| Sesi | Cookie `HttpOnly` dikirim otomatis (`fetch(..., { credentials: 'include' })`). Semua endpoint butuh sesi kecuali `POST /api/login` |
+| Uang | Integer rupiah: `25000`, bukan `"Rp25.000"`. Format tampilan memakai `formatRupiah()` dari `src/lib/format.js` |
+| Tanggal | `YYYY-MM-DD` (WIB). Tanggal-jam: ISO 8601 `2026-11-19T14:30:00+07:00` |
+| No. HP | Teks `628…` |
+| Kosong | Kolom opsional yang kosong bernilai `null` (ID) atau `""` (teks/tanggal), lihat contoh |
+| Periode `from`/`to` | Inklusif, format `YYYY-MM-DD`. Jika tidak diisi → bulan ini (WIB), kecuali disebut lain |
+
+### Kode status & error
+
+Semua error berbentuk `{ "error": "pesan berbahasa Indonesia" }` (boleh ada kolom tambahan).
+
+| Status | Arti |
+| --- | --- |
+| 200 / 201 | Berhasil / data baru dibuat |
+| 400 | Validasi gagal, mis. `{ "error": "Ongkir wajib lebih dari 0" }` |
+| 401 | Belum login / sesi kedaluwarsa / pengguna nonaktif → frontend arahkan ke `/login` |
+| 403 | Peran tidak berhak, mis. staf membuka laporan |
+| 404 | Data atau endpoint tidak ada |
+| 409 | Data bentrok (no. HP pelanggan atau username sudah ada) |
+| 500 | Kesalahan server, mis. kuota Google Sheets habis setelah retry |
+| 501 | Endpoint belum dibuat (selama pengembangan) |
+
+Di frontend, `api.js` melempar `ApiError` dengan `status`, `message` (= `error`), dan `data` (isi JSON lengkap).
+
+### Mode mock
+
+`VITE_MOCK=1 npm run dev` (atau `npm run dev:mock`) membuat semua fungsi `api.js` memakai data tiruan di memori. Default login sebagai owner. Ganti peran dari konsol browser:
+
+```js
+localStorage.setItem('patula_mock_user', 'USR-02') // staf Dimas
+localStorage.setItem('patula_mock_user', 'USR-01') // owner
+localStorage.setItem('patula_mock_user', 'none')   // belum login → 401
+```
+
+### Daftar fungsi `src/lib/api.js`
+
+| Fungsi | Endpoint |
+| --- | --- |
+| `login(username, password)` | `POST /api/login` |
+| `logout()` | `POST /api/logout` |
+| `getMe()` | `GET /api/me` |
+| `getServices({ all })` | `GET /api/services` |
+| `createService(data)` / `updateService(id, data)` | `POST /api/services` / `PATCH /api/services/:id` |
+| `searchCustomers(q)` / `createCustomer(data)` | `GET` / `POST /api/customers` |
+| `getOrders(filter)` / `getOrder(id)` | `GET /api/orders` / `GET /api/orders/:id` |
+| `createOrder(data)` / `updateOrder(id, data)` | `POST /api/orders` / `PATCH /api/orders/:id` |
+| `getNota(id)` | `GET /api/orders/:id/nota` |
+| `uploadFoto(idOrder, idDetail, file)` | `POST /api/upload` |
+| `fotoUrl(foto_key)` | URL `GET /api/foto/:key` untuk `<img src>` |
+| `getExpenses(filter)` / `createExpense(data)` | `GET` / `POST /api/expenses` |
+| `getMyFees(filter)` | `GET /api/fees/me` |
+| `getReports(filter)` | `GET /api/reports` |
+| `getReportExport(filter)` | `GET /api/reports/export` (dipakai oleh `exportReport()` di `src/lib/exportXlsx.js`, Tahap 8) |
+| `getUsers()` / `createUser(data)` / `updateUser(id, data)` | `/api/users` |
+
+---
+
+## 1. Auth
+
+### POST `/api/login` · tanpa sesi
+
+Request:
+```json
+{ "username": "dimas", "password": "rahasia123" }
+```
+Balasan `200` (+ header `Set-Cookie: patula_session=…; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=604800`):
+```json
+{ "id_pengguna": "USR-02", "nama": "Dimas", "peran": "staf" }
+```
+Error: `400` username/password kosong; `401` `{ "error": "Username atau password salah" }` (juga untuk pengguna nonaktif).
+
+### POST `/api/logout` · semua
+Tanpa body. Balasan `200` `{ "ok": true }` dan cookie dihapus.
+
+### GET `/api/me` · semua
+```json
+{ "id_pengguna": "USR-01", "nama": "Rina (Owner)", "username": "owner", "peran": "owner", "no_hp": "6281234500001" }
+```
+Error: `401` jika belum login.
+
+---
+
+## 2. Layanan
+
+Objek layanan:
+```json
+{ "id_layanan": "LAY-002", "nama_layanan": "Fast Clean White", "harga": 25000, "fee_teknisi": 7500, "aktif": true }
+```
+
+### GET `/api/services` · semua
+Query: `all=1` (owner saja) untuk menyertakan layanan nonaktif. Staf yang mengirim `all=1` tetap hanya mendapat yang aktif.
+
+Balasan `200`:
+```json
+{
+  "services": [
+    { "id_layanan": "LAY-001", "nama_layanan": "Fast Clean", "harga": 20000, "fee_teknisi": 6000, "aktif": true },
+    { "id_layanan": "LAY-002", "nama_layanan": "Fast Clean White", "harga": 25000, "fee_teknisi": 7500, "aktif": true }
+  ]
+}
+```
+Urutan: `id_layanan` naik.
+
+### POST `/api/services` · owner
+Request (`fee_teknisi` opsional → otomatis 30% harga dibulatkan ke ratusan terdekat; `aktif` opsional, default `true`):
+```json
+{ "nama_layanan": "Deep Clean Kids", "harga": 25000 }
+```
+Balasan `201`:
+```json
+{ "id_layanan": "LAY-043", "nama_layanan": "Deep Clean Kids", "harga": 25000, "fee_teknisi": 7500, "aktif": true }
+```
+Error: `400` nama kosong / harga bukan integer > 0 / fee bukan integer ≥ 0; `403` staf.
+
+### PATCH `/api/services/:id` · owner
+Kirim hanya kolom yang diubah (`nama_layanan`, `harga`, `fee_teknisi`, `aktif`). Mengubah `harga` **tidak** otomatis mengubah `fee_teknisi`; kirim keduanya jika perlu. Nonaktifkan = `{ "aktif": false }` (tidak ada hapus permanen).
+```json
+{ "harga": 27000, "fee_teknisi": 8100 }
+```
+Balasan `200`: objek layanan terbaru. Error: `400`, `403`, `404`.
+
+---
+
+## 3. Pelanggan
+
+Objek pelanggan:
+```json
+{ "id_pelanggan": "PLG-0042", "nama": "Budi", "no_hp": "6281211110001", "alamat": "Jl. Taman Siswa No. 5", "dibuat_pada": "2026-11-19T10:00:00+07:00" }
+```
+
+### GET `/api/customers?q=` · semua
+`q` minimal 2 karakter; dicari di `nama` (tanpa beda huruf besar/kecil) dan `no_hp` (input `0812…`/`+62812…` dinormalisasi dulu). Maks 20 hasil.
+```json
+{ "customers": [ { "id_pelanggan": "PLG-0042", "nama": "Budi", "no_hp": "6281211110001", "alamat": "", "dibuat_pada": "2026-11-19T10:00:00+07:00" } ] }
+```
+Error: `400` `{ "error": "Kata kunci minimal 2 karakter" }`.
+
+### POST `/api/customers` · semua
+```json
+{ "nama": "Budi", "no_hp": "0812-1111-0001", "alamat": "" }
+```
+Balasan `201`: objek pelanggan (no. HP sudah `628…`).
+
+Error `409` jika no. HP sudah terdaftar; frontend menawarkan pelanggan lama:
+```json
+{
+  "error": "No. HP sudah terdaftar",
+  "existing": { "id_pelanggan": "PLG-0042", "nama": "Budi", "no_hp": "6281211110001", "alamat": "", "dibuat_pada": "2026-11-19T10:00:00+07:00" }
+}
+```
+Error `400`: nama kosong / no. HP tidak valid.
+
+---
+
+## 4. Order
+
+`jenis_antar`: `ambil_sendiri` | `antar_gratis` | `antar_berbayar`. `status`: `Proses` | `Selesai`. `metode_bayar`: `Cash` | `QRIS`.
+
+### GET `/api/orders` · semua
+Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (difilter pada `tanggal_masuk`; tanpa default = semua tanggal), `q` (no. nota / nama pelanggan / no. HP), `pengantar=me` (order dengan `id_pengantar` = pengguna login, untuk tab "Antar-jemput saya"). Urutan: terbaru di atas.
+
+```json
+{
+  "orders": [
+    {
+      "id_order": "PTL-261119-003",
+      "tanggal_masuk": "2026-11-19",
+      "id_pelanggan": "PLG-0042",
+      "id_penginput": "USR-02",
+      "id_pengantar": "USR-03",
+      "nama_pengantar": "Sari",
+      "jenis_antar": "antar_berbayar",
+      "subtotal": 65000,
+      "ongkir": 10000,
+      "total": 75000,
+      "metode_bayar": "QRIS",
+      "status": "Proses",
+      "tanggal_selesai": "",
+      "dibuat_pada": "2026-11-19T09:15:00+07:00",
+      "pelanggan": { "id_pelanggan": "PLG-0042", "nama": "Budi", "no_hp": "6281211110001" },
+      "jumlah_item": 2,
+      "ringkasan_item": "Fast Clean White, Unyellowing"
+    }
+  ]
+}
+```
+
+### GET `/api/orders/:id` · semua
+```json
+{
+  "id_order": "PTL-261119-003",
+  "tanggal_masuk": "2026-11-19",
+  "id_pelanggan": "PLG-0042",
+  "id_penginput": "USR-02",
+  "nama_penginput": "Dimas",
+  "id_pengantar": "USR-03",
+  "nama_pengantar": "Sari",
+  "jenis_antar": "antar_berbayar",
+  "subtotal": 65000,
+  "ongkir": 10000,
+  "total": 75000,
+  "metode_bayar": "QRIS",
+  "status": "Proses",
+  "tanggal_selesai": "",
+  "dibuat_pada": "2026-11-19T09:15:00+07:00",
+  "pelanggan": { "id_pelanggan": "PLG-0042", "nama": "Budi", "no_hp": "6281211110001", "alamat": "Jl. Taman Siswa No. 5", "dibuat_pada": "2026-11-01T10:00:00+07:00" },
+  "items": [
+    {
+      "id_detail": "PTL-261119-003-01",
+      "id_order": "PTL-261119-003",
+      "id_layanan": "LAY-002",
+      "nama_layanan": "Fast Clean White",
+      "id_teknisi": "USR-02",
+      "nama_teknisi": "Dimas",
+      "jenis_barang": "Sneakers putih",
+      "harga": 25000,
+      "fee_teknisi": 7500,
+      "foto_key": "orders/PTL-261119-003/PTL-261119-003-01.jpg"
+    },
+    {
+      "id_detail": "PTL-261119-003-02",
+      "id_order": "PTL-261119-003",
+      "id_layanan": "LAY-012",
+      "nama_layanan": "Unyellowing",
+      "id_teknisi": null,
+      "nama_teknisi": null,
+      "jenis_barang": "Sneakers putih (sol)",
+      "harga": 40000,
+      "fee_teknisi": 12000,
+      "foto_key": ""
+    }
+  ]
+}
+```
+Foto ditampilkan dengan `<img src={fotoUrl(item.foto_key)}>` (null jika `foto_key` kosong). Error: `404`.
+
+### POST `/api/orders` · semua
+Request (contoh PRD §11):
+```json
+{
+  "id_pelanggan": "PLG-0042",
+  "items": [
+    { "id_layanan": "LAY-002", "jenis_barang": "Sneakers putih", "id_teknisi": "USR-02" },
+    { "id_layanan": "LAY-012", "jenis_barang": "Sneakers putih (sol)", "id_teknisi": null }
+  ],
+  "jenis_antar": "antar_berbayar",
+  "ongkir": 10000,
+  "id_pengantar": "USR-03",
+  "metode_bayar": "QRIS"
+}
+```
+Aturan (PRD §6.1, divalidasi di backend):
+
+| `jenis_antar` | `ongkir` | `id_pengantar` |
+| --- | --- | --- |
+| `ambil_sendiri` | harus `0` | harus `null` |
+| `antar_gratis` | harus `0` | wajib |
+| `antar_berbayar` | wajib integer > 0 | wajib |
+
+Harga dan fee **tidak dikirim** dari browser; backend menyalinnya dari sheet Layanan. `id_teknisi` per item boleh `null`.
+
+Balasan `201`:
+```json
+{
+  "id_order": "PTL-261119-003",
+  "subtotal": 65000,
+  "jenis_antar": "antar_berbayar",
+  "ongkir": 10000,
+  "total": 75000,
+  "items": [
+    { "id_detail": "PTL-261119-003-01", "harga": 25000, "fee_teknisi": 7500 },
+    { "id_detail": "PTL-261119-003-02", "harga": 40000, "fee_teknisi": 12000 }
+  ],
+  "wa_url": "https://wa.me/6281211110001?text=%2ANOTA%20PATULA.CO%2A%0ANo.%20Nota%20%3A%20PTL-261119-003..."
+}
+```
+Error `400`: tidak ada item, pelanggan/layanan/teknisi/pengantar tidak valid, layanan nonaktif, aturan tabel di atas dilanggar, metode bayar bukan Cash/QRIS.
+
+Setelah `201`, unggah foto per item memakai `id_detail` (lihat §5).
+
+### PATCH `/api/orders/:id` · semua (dengan batasan)
+Kirim hanya yang diubah. Tiga bentuk:
+
+**a. Isi/ubah data selama `Proses`** (staf & owner):
+```json
+{
+  "items": [ { "id_detail": "PTL-261119-003-02", "id_teknisi": "USR-03" } ],
+  "id_pengantar": "USR-03",
+  "metode_bayar": "Cash"
+}
+```
+**b. Tandai Selesai** (staf & owner; boleh digabung dengan `items` di request yang sama):
+```json
+{ "status": "Selesai" }
+```
+Backend menolak `400` jika masih ada item tanpa teknisi, mengisi `tanggal_selesai` = hari ini (WIB), dan menulis baris Fee_Staf (BR-08).
+
+**c. Batalkan Selesai** (owner saja):
+```json
+{ "status": "Proses" }
+```
+`tanggal_selesai` dikosongkan dan baris Fee_Staf order itu dihapus.
+
+Balasan `200`: objek order lengkap seperti `GET /api/orders/:id`.
+Error: `400` validasi; `403` staf mengubah order `Selesai` atau membatalkan Selesai; `404`.
+
+### GET `/api/orders/:id/nota` · semua
+```json
+{
+  "text": "*NOTA PATULA.CO*\nNo. Nota : PTL-261119-003\nTanggal  : 19/11/2026\nPelanggan: Budi\n\nRincian:\n1. Fast Clean White – Sneakers putih\n   Rp25.000\n2. Unyellowing – Sneakers putih (sol)\n   Rp40.000\n\nSubtotal : Rp65.000\nAntar-jemput: Luar area\nOngkir   : Rp10.000\n*TOTAL   : Rp75.000*\nBayar    : QRIS\n\nStatus: Sedang diproses\nTerima kasih telah mempercayakan barang Anda ke Patula.co 🙏",
+  "wa_url": "https://wa.me/6281211110001?text=..."
+}
+```
+Format teks: PRD Lampiran B. Buka `wa_url` di tab baru (`window.open(wa_url, '_blank')`).
+
+---
+
+## 5. Foto
+
+### POST `/api/upload?order=&detail=` · semua
+Body `multipart/form-data`, field `file` (gambar hasil kompres di browser: sisi terpanjang ≤ 1280 px, JPEG ±0,8). Ditolak `400` jika bukan JPG/PNG/WEBP, > 1 MB, atau `detail` bukan milik `order`.
+
+Balasan `200`:
+```json
+{ "foto_key": "orders/PTL-261119-003/PTL-261119-003-01.jpg" }
+```
+
+### GET `/api/foto/:key` · semua
+Contoh: `GET /api/foto/orders/PTL-261119-003/PTL-261119-003-01.jpg`. Balasan biner gambar dengan `Content-Type` sesuai dan `Cache-Control: private`. Error: `401` tanpa login, `404` tidak ada. Bucket R2 tidak publik.
+
+---
+
+## 6. Pengeluaran
+
+Kategori tetap (F-09): `Bahan & sabun`, `Peralatan`, `Listrik & air`, `Sewa`, `Gaji`, `Transport`, `Lain-lain`.
+
+### GET `/api/expenses?from=&to=` · semua
+Staf hanya mendapat pengeluaran yang ia catat sendiri; owner mendapat semua. Default periode bulan ini. Urutan: tanggal terbaru di atas.
+```json
+{
+  "from": "2026-11-01",
+  "to": "2026-11-30",
+  "kategori": ["Bahan & sabun", "Peralatan", "Listrik & air", "Sewa", "Gaji", "Transport", "Lain-lain"],
+  "expenses": [
+    {
+      "id_pengeluaran": "EXP-261119-001",
+      "tanggal": "2026-11-19",
+      "kategori": "Bahan & sabun",
+      "nominal": 85000,
+      "keterangan": "Sabun cuci sepatu 2 botol",
+      "id_pencatat": "USR-02",
+      "nama_pencatat": "Dimas",
+      "dibuat_pada": "2026-11-19T16:00:00+07:00"
+    }
+  ]
+}
+```
+
+### POST `/api/expenses` · semua
+`tanggal` opsional (default hari ini WIB); `keterangan` opsional.
+```json
+{ "tanggal": "2026-11-19", "kategori": "Bahan & sabun", "nominal": 85000, "keterangan": "Sabun cuci sepatu 2 botol" }
+```
+Balasan `201`: objek pengeluaran (bentuk sama dengan item di daftar). Error `400`: kategori di luar daftar, nominal bukan integer > 0, tanggal tidak valid.
+
+---
+
+## 7. Fee & ongkir saya
+
+### GET `/api/fees/me?from=&to=` · semua
+Hanya data pengguna yang login. Default bulan ini (WIB). Tanggal = `tanggal_selesai` order.
+```json
+{
+  "from": "2026-11-01",
+  "to": "2026-11-30",
+  "total_fee": 19500,
+  "total_ongkir": 10000,
+  "total": 29500,
+  "rincian": [
+    { "id_fee": "FEE-PTL-261119-003-02", "id_order": "PTL-261119-003", "jenis": "fee", "nominal": 12000, "tanggal": "2026-11-21" },
+    { "id_fee": "FEE-PTL-261119-003-03", "id_order": "PTL-261119-003", "jenis": "ongkir", "nominal": 10000, "tanggal": "2026-11-21" }
+  ]
+}
+```
+
+---
+
+## 8. Laporan (owner)
+
+### GET `/api/reports?from=&to=` · owner
+Default bulan ini. Dihitung dari satu `batchGet`, di-cache ≤ 5 menit.
+
+- Pendapatan, fee, dan order Selesai memakai `tanggal_selesai` dalam periode (BR-09).
+- `laba_bersih = pendapatan − total_fee − total_pengeluaran` (BR-10; ongkir **bukan** pendapatan).
+- `order_proses` = jumlah order berstatus Proses saat ini (tidak bergantung periode).
+- `jenis_antar` = jumlah order dengan `tanggal_masuk` dalam periode, per jenis.
+- `pendapatan_harian` berisi setiap tanggal dalam periode (nilai 0 jika kosong) agar grafik garis rapat.
+- `layanan_terlaris` = 5 teratas berdasarkan jumlah item pada order Selesai.
+
+```json
+{
+  "from": "2026-11-01",
+  "to": "2026-11-30",
+  "ringkasan": {
+    "order_selesai": 4,
+    "pendapatan": 225000,
+    "total_ongkir": 25000,
+    "total_fee": 67500,
+    "total_pengeluaran": 300000,
+    "laba_bersih": -142500,
+    "order_proses": 2
+  },
+  "pendapatan_harian": [
+    { "tanggal": "2026-11-01", "pendapatan": 0 },
+    { "tanggal": "2026-11-02", "pendapatan": 65000 }
+  ],
+  "pengeluaran_kategori": [
+    { "kategori": "Listrik & air", "nominal": 150000 },
+    { "kategori": "Bahan & sabun", "nominal": 85000 }
+  ],
+  "rekap_staf": [
+    { "id_pengguna": "USR-02", "nama": "Dimas", "fee": 34500, "ongkir": 0 },
+    { "id_pengguna": "USR-03", "nama": "Sari", "fee": 27000, "ongkir": 10000 }
+  ],
+  "layanan_terlaris": [
+    { "id_layanan": "LAY-002", "nama_layanan": "Fast Clean White", "jumlah": 3, "pendapatan": 75000 }
+  ],
+  "jenis_antar": { "ambil_sendiri": 2, "antar_gratis": 2, "antar_berbayar": 2 }
+}
+```
+Error: `403` staf.
+
+### GET `/api/reports/export?from=&to=` · owner
+Mengembalikan **JSON, bukan file** (CLAUDE.md aturan 11). File `.xlsx` dibuat di browser oleh `exportReport(from, to)` di `src/lib/exportXlsx.js` (Tahap 8), yang memuat SheetJS secara dinamis. Setiap sheet = array objek; kunci = judul kolom; uang = angka murni.
+
+```json
+{
+  "periode": { "from": "2026-11-01", "to": "2026-11-30" },
+  "sheets": {
+    "Ringkasan": [
+      { "Keterangan": "Jumlah order selesai", "Nilai": 4 },
+      { "Keterangan": "Pendapatan", "Nilai": 225000 },
+      { "Keterangan": "Total ongkir", "Nilai": 25000 },
+      { "Keterangan": "Total fee teknisi", "Nilai": 67500 },
+      { "Keterangan": "Total pengeluaran", "Nilai": 300000 },
+      { "Keterangan": "Laba bersih", "Nilai": -142500 },
+      { "Keterangan": "Order masih proses", "Nilai": 2 },
+      { "Keterangan": "Ambil sendiri", "Nilai": 2 },
+      { "Keterangan": "Antar-jemput gratis", "Nilai": 2 },
+      { "Keterangan": "Antar-jemput berbayar", "Nilai": 2 }
+    ],
+    "Order": [
+      {
+        "No. Nota": "PTL-261119-003", "Tanggal Masuk": "2026-11-19", "Tanggal Selesai": "2026-11-21",
+        "Pelanggan": "Budi", "Jumlah Item": 2, "Jenis Antar": "antar_berbayar",
+        "Subtotal": 65000, "Ongkir": 10000, "Total": 75000, "Metode Bayar": "QRIS", "Pengantar": "Sari"
+      }
+    ],
+    "Pengeluaran": [
+      { "ID Pengeluaran": "EXP-261119-001", "Tanggal": "2026-11-19", "Kategori": "Bahan & sabun", "Nominal": 85000, "Keterangan": "Sabun cuci sepatu 2 botol", "Pencatat": "Dimas" }
+    ],
+    "Fee": [
+      { "ID Fee": "FEE-PTL-261119-003-01", "No. Nota": "PTL-261119-003", "Nama": "Dimas", "Jenis": "fee", "Nominal": 7500, "Tanggal": "2026-11-21" }
+    ]
+  }
+}
+```
+Sheet Order hanya berisi order Selesai dengan `tanggal_selesai` dalam periode. Error: `403` staf.
+
+---
+
+## 9. Pengguna (owner)
+
+Objek pengguna (`password_hash` **tidak pernah** dikirim):
+```json
+{ "id_pengguna": "USR-02", "nama": "Dimas", "username": "dimas", "peran": "staf", "no_hp": "6281234500002", "aktif": true }
+```
+
+### GET `/api/users` · owner
+```json
+{ "users": [ { "id_pengguna": "USR-01", "nama": "Rina (Owner)", "username": "owner", "peran": "owner", "no_hp": "6281234500001", "aktif": true } ] }
+```
+
+### POST `/api/users` · owner
+```json
+{ "nama": "Andi", "username": "andi", "password": "awal12345", "peran": "staf", "no_hp": "081234500004" }
+```
+`username`: 3–30 karakter huruf kecil/angka/titik/garis bawah. `password` ≥ 8 karakter. `no_hp` opsional.
+Balasan `201`: objek pengguna. Error: `400` validasi, `409` username sudah dipakai.
+
+### PATCH `/api/users/:id` · owner
+Kirim hanya yang diubah:
+```json
+{ "aktif": false }
+```
+```json
+{ "password": "passwordBaru1" }
+```
+```json
+{ "nama": "Andi Saputra", "peran": "owner", "no_hp": "081234500004" }
+```
+Balasan `200`: objek pengguna. Error: `400` jika perubahan membuat tidak ada owner aktif (`{ "error": "Minimal harus ada satu owner aktif" }`), validasi gagal; `404`.

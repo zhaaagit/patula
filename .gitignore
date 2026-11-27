@@ -1,0 +1,8 @@
+node_modules
+dist
+.dev.vars
+.wrangler
+*.local
+.env.local
+# Data asli owner, jangan ikut ter-commit
+/*.xlsx
