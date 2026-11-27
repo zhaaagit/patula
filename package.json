@@ -9,7 +9,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "seed": "node scripts/seed.js"
+    "seed": "node scripts/seed.js",
+    "check:sheets": "node scripts/check-sheets.js"
   },
   "dependencies": {
     "react": "^18.3.1",
