@@ -43,6 +43,10 @@ async function request(method, path, body) {
     throw new ApiError(0, 'Tidak dapat terhubung ke server. Periksa koneksi internet.');
   }
   const data = await res.json().catch(() => null);
+  if (res.status === 401 && path !== 'login') {
+    // Sesi habis: AuthProvider (src/lib/auth.jsx) mengembalikan pengguna ke /login.
+    window.dispatchEvent(new Event('patula:unauthorized'));
+  }
   if (!res.ok) {
     throw new ApiError(res.status, data?.error || `Terjadi kesalahan (${res.status})`, data);
   }
@@ -110,6 +114,10 @@ export const getReports = (filter = {}) =>
 /** JSON untuk ekspor; file .xlsx dibuat di browser oleh src/lib/exportXlsx.js (Tahap 8). */
 export const getReportExport = (filter = {}) =>
   MOCK ? mock('getReportExport', filter) : request('GET', `reports/export${qs(filter)}`);
+
+// ---------- Daftar teknisi/pengantar (semua peran) ----------
+/** Pengguna aktif { id_pengguna, nama, peran } untuk dropdown teknisi & pengantar. */
+export const getStaff = () => (MOCK ? mock('getStaff') : request('GET', 'staff'));
 
 // ---------- Pengguna (owner) ----------
 export const getUsers = () => (MOCK ? mock('getUsers') : request('GET', 'users'));

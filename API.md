@@ -61,6 +61,7 @@ localStorage.setItem('patula_mock_user', 'none')   // belum login → 401
 | `getMyFees(filter)` | `GET /api/fees/me` |
 | `getReports(filter)` | `GET /api/reports` |
 | `getReportExport(filter)` | `GET /api/reports/export` (dipakai oleh `exportReport()` di `src/lib/exportXlsx.js`, Tahap 8) |
+| `getStaff()` | `GET /api/staff` |
 | `getUsers()` / `createUser(data)` / `updateUser(id, data)` | `/api/users` |
 
 ---
@@ -443,7 +444,7 @@ Default bulan ini. Dihitung dari satu `batchGet`, di-cache ≤ 5 menit.
 Error: `403` staf.
 
 ### GET `/api/reports/export?from=&to=` · owner
-Mengembalikan **JSON, bukan file** (CLAUDE.md aturan 11). File `.xlsx` dibuat di browser oleh `exportReport(from, to)` di `src/lib/exportXlsx.js` (Tahap 8), yang memuat SheetJS secara dinamis. Setiap sheet = array objek; kunci = judul kolom; uang = angka murni.
+Mengembalikan **JSON, bukan file** (CLAUDE.md aturan 11, tidak di-cache). File `.xlsx` dibuat di browser oleh `exportReport(from, to)` di `src/lib/exportXlsx.js` (Tahap 8), yang memuat SheetJS secara dinamis. Setiap sheet = array objek; kunci = judul kolom; uang = angka murni.
 
 ```json
 {
@@ -477,11 +478,21 @@ Mengembalikan **JSON, bukan file** (CLAUDE.md aturan 11). File `.xlsx` dibuat di
   }
 }
 ```
-Sheet Order hanya berisi order Selesai dengan `tanggal_selesai` dalam periode. Error: `403` staf.
+Sheet Order hanya berisi order Selesai dengan `tanggal_selesai` dalam periode (urut tanggal selesai naik); Pengeluaran dan Fee diurut tanggal naik. Error: `400` periode tidak valid (format, `from` > `to`, atau lebih dari 366 hari); `403` staf.
+
+Di browser: `exportReport(from, to)` dari `src/lib/exportXlsx.js` mengunduh `Laporan-Patula-{from}_{to}.xlsx` (4 sheet, kolom uang berformat `#,##0`).
 
 ---
 
-## 9. Pengguna (owner)
+## 9. Pengguna
+
+### GET `/api/staff` · semua
+Pengguna **aktif** untuk dropdown teknisi/pengantar (staf tidak boleh memanggil `/api/users`). Tanpa no. HP.
+```json
+{ "staff": [ { "id_pengguna": "USR-02", "nama": "Dimas", "peran": "staf" } ] }
+```
+
+## 9b. Kelola pengguna (owner)
 
 Objek pengguna (`password_hash` **tidak pernah** dikirim):
 ```json

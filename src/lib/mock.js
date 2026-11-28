@@ -647,6 +647,15 @@ export async function getReportExport(filter = {}) {
 // ---------- Pengguna ----------
 const activeOwners = () => db.pengguna.filter((u) => u.peran === 'owner' && u.aktif).length;
 
+export async function getStaff() {
+  await delay();
+  requireAuth();
+  return {
+    staff: db.pengguna
+      .filter((u) => u.aktif)
+      .map(({ id_pengguna, nama, peran }) => ({ id_pengguna, nama, peran })),
+  };
+}
 export async function getUsers() {
   await delay();
   requireOwner();
