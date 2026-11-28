@@ -6,3 +6,7 @@ dist
 .env.local
 # Data asli owner, jangan ikut ter-commit
 /*.xlsx
+
+# cookie jar curl (sesi login)
+owner.txt
+staf.txt

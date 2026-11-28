@@ -120,14 +120,14 @@ Balasan `201`:
 ```json
 { "id_layanan": "LAY-043", "nama_layanan": "Deep Clean Kids", "harga": 25000, "fee_teknisi": 7500, "aktif": true }
 ```
-Error: `400` nama kosong / harga bukan integer > 0 / fee bukan integer ≥ 0; `403` staf.
+Error: `400` nama kosong / harga bukan integer > 0 / fee bukan integer ≥ 0 / fee lebih besar dari harga; `403` staf; `409` `{ "error": "Nama layanan sudah dipakai" }` (dibandingkan tanpa beda huruf besar/kecil, termasuk layanan nonaktif).
 
 ### PATCH `/api/services/:id` · owner
 Kirim hanya kolom yang diubah (`nama_layanan`, `harga`, `fee_teknisi`, `aktif`). Mengubah `harga` **tidak** otomatis mengubah `fee_teknisi`; kirim keduanya jika perlu. Nonaktifkan = `{ "aktif": false }` (tidak ada hapus permanen).
 ```json
 { "harga": 27000, "fee_teknisi": 8100 }
 ```
-Balasan `200`: objek layanan terbaru. Error: `400`, `403`, `404`.
+Balasan `200`: objek layanan terbaru. Fee tidak boleh melebihi harga (dicek terhadap nilai gabungan, jadi menurunkan harga di bawah fee lama butuh fee baru). Error: `400`, `403`, `404`, `409` (nama dobel, seperti POST).
 
 ---
 

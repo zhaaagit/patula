@@ -1,7 +1,7 @@
 // Router catch-all untuk semua endpoint /api/* (PRD §11).
 // Pola: withAuth(handler, { role, sheets }) → cek token → 1 batchGet (Pengguna + sheet yang
 // dibutuhkan handler) → pengguna harus aktif → cek peran → handler({ ..., user, data }).
-// Endpoint yang belum dibuat membalas 501 (diisi bertahap, Tahap 5–8).
+// Endpoint yang belum dibuat membalas 501 (diisi bertahap, Tahap 6–8).
 
 import { batchGet, batchUpdate, appendRows } from '../../server/sheets.js';
 import {
@@ -14,7 +14,7 @@ import {
   sessionCookie,
   clearSessionCookie,
 } from '../../server/auth.js';
-import { RuleError, nextId, normalizePhone } from '../../server/rules.js';
+import { RuleError, nextId, normalizePhone, feeDefault, nowJakarta } from '../../server/rules.js';
 
 export function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
@@ -234,6 +234,174 @@ async function updateUser({ request, env, data, params }) {
 }
 
 // ---------------------------------------------------------------------------
+// Handler: layanan (F-02)
+// ---------------------------------------------------------------------------
+
+function publicService(s) {
+  return {
+    id_layanan: s.id_layanan,
+    nama_layanan: s.nama_layanan,
+    harga: s.harga,
+    fee_teknisi: s.fee_teknisi,
+    aktif: s.aktif === true,
+  };
+}
+
+function validNamaLayanan(v) {
+  if (typeof v !== 'string' || !v.trim()) throw new HttpError(400, 'Nama layanan wajib diisi');
+  if (v.trim().length > 80) throw new HttpError(400, 'Nama layanan maksimal 80 karakter');
+  return v.trim();
+}
+
+function validHarga(v) {
+  if (!Number.isInteger(v) || v <= 0) throw new HttpError(400, 'Harga harus bilangan bulat lebih dari 0');
+  return v;
+}
+
+function validFee(v) {
+  if (!Number.isInteger(v) || v < 0) throw new HttpError(400, 'Fee teknisi harus bilangan bulat ≥ 0');
+  return v;
+}
+
+const normNamaLayanan = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** Nama unik di antara SEMUA layanan (termasuk nonaktif), tanpa beda huruf besar/kecil. */
+function assertNamaUnik(nama, layanan, kecualiId = null) {
+  const n = normNamaLayanan(nama);
+  if (layanan.some((s) => s.id_layanan !== kecualiId && normNamaLayanan(s.nama_layanan) === n)) {
+    throw new HttpError(409, 'Nama layanan sudah dipakai');
+  }
+}
+
+function assertFeeTidakMelebihiHarga(fee, harga) {
+  if (fee > harga) throw new HttpError(400, 'Fee teknisi tidak boleh melebihi harga');
+}
+
+/** Staf (atau owner tanpa ?all=1) hanya melihat layanan aktif. Urut id_layanan naik. */
+function listServices({ url, user, data }) {
+  const all = user.peran === 'owner' && url.searchParams.get('all') === '1';
+  const services = data.Layanan.filter((s) => all || s.aktif === true)
+    .sort((a, b) => String(a.id_layanan).localeCompare(String(b.id_layanan)))
+    .map(publicService);
+  return json({ services });
+}
+
+async function createService({ request, env, data }) {
+  const body = await readJson(request);
+  const harga = validHarga(body.harga);
+  const row = {
+    nama_layanan: validNamaLayanan(body.nama_layanan),
+    harga,
+    // F-02: fee kosong → 30% harga dibulatkan ke ratusan (BR-05), dihitung di rules.js.
+    fee_teknisi: body.fee_teknisi === undefined || body.fee_teknisi === null ? feeDefault(harga) : validFee(body.fee_teknisi),
+    aktif: body.aktif === undefined ? true : validAktif(body.aktif),
+  };
+  assertFeeTidakMelebihiHarga(row.fee_teknisi, row.harga);
+  assertNamaUnik(row.nama_layanan, data.Layanan);
+  row.id_layanan = nextId('LAY', data.Layanan.map((s) => s.id_layanan));
+  await appendRows(env, 'Layanan', [row]);
+  return json(publicService(row), 201);
+}
+
+const SERVICE_FIELDS = ['nama_layanan', 'harga', 'fee_teknisi', 'aktif'];
+
+/** Ubah sebagian kolom. Mengubah harga TIDAK mengubah fee (API.md). Tidak ada hapus permanen. */
+async function updateService({ request, env, data, params }) {
+  const target = data.Layanan.find((s) => s.id_layanan === params.id);
+  if (!target) throw new HttpError(404, 'Layanan tidak ditemukan');
+
+  const body = await readJson(request);
+  if (!SERVICE_FIELDS.some((k) => body[k] !== undefined)) throw new HttpError(400, 'Tidak ada data yang diubah');
+
+  const values = {};
+  if (body.nama_layanan !== undefined) values.nama_layanan = validNamaLayanan(body.nama_layanan);
+  if (body.harga !== undefined) values.harga = validHarga(body.harga);
+  if (body.fee_teknisi !== undefined) values.fee_teknisi = validFee(body.fee_teknisi);
+  if (body.aktif !== undefined) values.aktif = validAktif(body.aktif);
+
+  // Cek hanya yang disentuh, supaya edit lain tidak terblokir oleh data lama yang tidak konsisten.
+  if (values.harga !== undefined || values.fee_teknisi !== undefined) {
+    const merged = { ...target, ...values };
+    assertFeeTidakMelebihiHarga(merged.fee_teknisi, merged.harga);
+  }
+  if (values.nama_layanan !== undefined) assertNamaUnik(values.nama_layanan, data.Layanan, target.id_layanan);
+
+  await batchUpdate(env, [{ sheet: 'Layanan', row: target._row, values }]);
+  return json(publicService({ ...target, ...values }));
+}
+
+// ---------------------------------------------------------------------------
+// Handler: pelanggan (F-03)
+// ---------------------------------------------------------------------------
+
+const MIN_QUERY = 2;
+const MAX_CUSTOMERS = 20;
+
+function publicCustomer(p) {
+  return {
+    id_pelanggan: p.id_pelanggan,
+    nama: p.nama,
+    no_hp: p.no_hp ?? '',
+    alamat: p.alamat ?? '',
+    dibuat_pada: p.dibuat_pada ?? '',
+  };
+}
+
+/** No. HP di sheet dibandingkan dalam bentuk ternormalisasi (jaga-jaga bila diisi manual). */
+const storedPhone = (p) => normalizePhone(p.no_hp) || String(p.no_hp ?? '');
+
+/**
+ * Pola angka untuk mencari no. HP sebagian: '0812…' → '62812…', '+62…' → '62…', '812…' tetap
+ * (cocok sebagai bagian dari '62812…'). Kurang dari 2 digit → tidak dicari di no. HP.
+ */
+function phonePattern(q) {
+  const digits = q.replace(/\D/g, '');
+  if (digits.length < MIN_QUERY) return null;
+  return digits.startsWith('0') ? '62' + digits.slice(1) : digits;
+}
+
+function searchCustomers({ url, data }) {
+  const q = (url.searchParams.get('q') ?? '').trim();
+  if (q.length < MIN_QUERY) throw new HttpError(400, 'Kata kunci minimal 2 karakter');
+  const nama = q.toLowerCase();
+  const hp = phonePattern(q);
+  const customers = data.Pelanggan.filter(
+    (p) => String(p.nama ?? '').toLowerCase().includes(nama) || (hp && storedPhone(p).includes(hp)),
+  )
+    .slice(0, MAX_CUSTOMERS)
+    .map(publicCustomer);
+  return json({ customers });
+}
+
+function validAlamat(v) {
+  if (v === undefined || v === null) return '';
+  if (typeof v !== 'string') throw new HttpError(400, 'Alamat harus berupa teks');
+  if (v.trim().length > 200) throw new HttpError(400, 'Alamat maksimal 200 karakter');
+  return v.trim();
+}
+
+async function createCustomer({ request, env, data }) {
+  const body = await readJson(request);
+  const nama = validNama(body.nama);
+  const no_hp = normalizePhone(typeof body.no_hp === 'string' || typeof body.no_hp === 'number' ? body.no_hp : null);
+  if (!no_hp) throw new HttpError(400, 'No. HP tidak valid');
+  const alamat = validAlamat(body.alamat);
+
+  const existing = data.Pelanggan.find((p) => storedPhone(p) === no_hp);
+  if (existing) throw new HttpError(409, 'No. HP sudah terdaftar', { existing: publicCustomer(existing) });
+
+  const row = {
+    id_pelanggan: nextId('PLG', data.Pelanggan.map((p) => p.id_pelanggan)),
+    nama,
+    no_hp,
+    alamat,
+    dibuat_pada: nowJakarta(),
+  };
+  await appendRows(env, 'Pelanggan', [row]);
+  return json(publicCustomer(row), 201);
+}
+
+// ---------------------------------------------------------------------------
 // Tabel route
 // ---------------------------------------------------------------------------
 
@@ -243,12 +411,12 @@ const routes = [
   ['POST', 'logout', logout],
   ['GET', 'me', requireAuth(me)],
 
-  ['GET', 'services', notImplemented],
-  ['POST', 'services', notImplemented],
-  ['PATCH', 'services/:id', notImplemented],
+  ['GET', 'services', requireAuth(listServices, { sheets: ['Layanan'] })],
+  ['POST', 'services', requireRole('owner', createService, { sheets: ['Layanan'] })],
+  ['PATCH', 'services/:id', requireRole('owner', updateService, { sheets: ['Layanan'] })],
 
-  ['GET', 'customers', notImplemented],
-  ['POST', 'customers', notImplemented],
+  ['GET', 'customers', requireAuth(searchCustomers, { sheets: ['Pelanggan'] })],
+  ['POST', 'customers', requireAuth(createCustomer, { sheets: ['Pelanggan'] })],
 
   ['GET', 'orders', notImplemented],
   ['POST', 'orders', notImplemented],
