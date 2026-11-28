@@ -344,20 +344,23 @@ function cellData(value) {
  * Tulis ke beberapa sheet sekaligus dengan request seminimal mungkin.
  *   append: { NamaSheet: [objek baris] }
  *   update: [{ sheet, row, values }]   (sama seperti batchUpdate)
- * Hanya satu sheet di-append tanpa update → 1 values:append.
+ *   remove: [{ sheet, row }]           (hapus baris; nomor baris = obj._row saat dibaca)
+ * Hanya satu sheet di-append tanpa update/remove → 1 values:append.
  * Hanya update → 1 values:batchUpdate.
- * Selain itu → 1 spreadsheets:batchUpdate (atomik; sheetId di-cache).
+ * Selain itu → 1 spreadsheets:batchUpdate (atomik; sheetId di-cache). Penghapusan dikirim
+ * paling akhir, dari baris paling bawah, supaya nomor baris update/append tidak bergeser.
  */
-export async function batchWrite(env, { append = {}, update = [] } = {}) {
+export async function batchWrite(env, { append = {}, update = [], remove = [] } = {}) {
   const appendEntries = Object.entries(append).filter(([, rows]) => rows?.length);
-  if (!appendEntries.length && !update.length) return null;
-  if (!update.length && appendEntries.length === 1) return appendRows(env, ...appendEntries[0]);
-  if (!appendEntries.length) return batchUpdate(env, update);
+  if (!appendEntries.length && !update.length && !remove.length) return null;
+  if (!update.length && !remove.length && appendEntries.length === 1) return appendRows(env, ...appendEntries[0]);
+  if (!appendEntries.length && !remove.length) return batchUpdate(env, update);
 
   // Validasi semua data sebelum request apa pun dikirim.
   const prepared = appendEntries.map(([sheet, rows]) => [sheet, rows.map((r) => rowToValues(sheet, r))]);
   const preparedUpdates = update.map((u) => ({ ...u, row: checkRow(u.row), cells: rowToValues(u.sheet, u.values) }));
 
+  const removals = remove.map((r) => ({ ...r, row: checkRow(r.row) }));
   const ids = await getSheetIds(env);
   const sheetId = (name) => {
     if (ids[name] === undefined) throw new SheetsError(`Sheet tidak ditemukan di spreadsheet: ${name}`, 0);
@@ -390,6 +393,11 @@ export async function batchWrite(env, { append = {}, update = [] } = {}) {
         rows: rows.map((cells) => ({ values: cells.map(cellData) })),
         fields: 'userEnteredValue',
       },
+    });
+  }
+  for (const r of removals.sort((a, b) => b.row - a.row)) {
+    requests.push({
+      deleteDimension: { range: { sheetId: sheetId(r.sheet), dimension: 'ROWS', startIndex: r.row - 1, endIndex: r.row } },
     });
   }
   return sheetsFetch(

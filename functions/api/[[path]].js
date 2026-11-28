@@ -1,9 +1,9 @@
 // Router catch-all untuk semua endpoint /api/* (PRD §11).
 // Pola: withAuth(handler, { role, sheets }) → cek token → 1 batchGet (Pengguna + sheet yang
 // dibutuhkan handler) → pengguna harus aktif → cek peran → handler({ ..., user, data }).
-// Endpoint yang belum dibuat membalas 501 (diisi bertahap, Tahap 6–8).
+// Endpoint yang belum dibuat membalas 501 (diisi bertahap, Tahap 7–8).
 
-import { batchGet, batchUpdate, appendRows } from '../../server/sheets.js';
+import { batchGet, batchUpdate, batchWrite, appendRows } from '../../server/sheets.js';
 import {
   hashPassword,
   verifyPassword,
@@ -14,7 +14,25 @@ import {
   sessionCookie,
   clearSessionCookie,
 } from '../../server/auth.js';
-import { RuleError, nextId, normalizePhone, feeDefault, nowJakarta } from '../../server/rules.js';
+import {
+  RuleError,
+  STATUS,
+  METODE_BAYAR,
+  nextId,
+  detailId,
+  normalizePhone,
+  feeDefault,
+  nowJakarta,
+  todayJakarta,
+  isValidDate,
+  inRange,
+  toLayananMap,
+  calcOrder,
+  validateDelivery,
+  buildFeeRows,
+  buildNotaText,
+  buildWaUrl,
+} from '../../server/rules.js';
 
 export function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
@@ -402,6 +420,338 @@ async function createCustomer({ request, env, data }) {
 }
 
 // ---------------------------------------------------------------------------
+// Handler: order (F-04, F-06, F-07, F-08)
+// ---------------------------------------------------------------------------
+
+const ORDER_SHEETS = ['Order', 'Detail_Order', 'Pelanggan', 'Layanan'];
+const MAX_JENIS_BARANG = 100;
+
+const byIdDetail = (a, b) => String(a.id_detail).localeCompare(String(b.id_detail));
+
+/** Peta bantu untuk membentuk balasan order (nama pengguna, layanan, pelanggan). */
+function lookups(data) {
+  return {
+    namaUser: new Map(data.Pengguna.map((u) => [u.id_pengguna, u.nama])),
+    layanan: toLayananMap(data.Layanan),
+    pelanggan: new Map(data.Pelanggan.map((p) => [p.id_pelanggan, p])),
+  };
+}
+
+/** BR-11: staf hanya melihat fee item yang ia kerjakan sendiri; owner melihat semua. */
+const canSeeFee = (viewer, id_teknisi) => viewer.peran === 'owner' || (!!id_teknisi && id_teknisi === viewer.id_pengguna);
+
+function itemView(d, { namaUser, layanan }, viewer) {
+  const view = {
+    id_detail: d.id_detail,
+    id_order: d.id_order,
+    id_layanan: d.id_layanan,
+    nama_layanan: layanan.get(d.id_layanan)?.nama_layanan ?? d.id_layanan,
+    id_teknisi: d.id_teknisi || null,
+    nama_teknisi: d.id_teknisi ? (namaUser.get(d.id_teknisi) ?? null) : null,
+    jenis_barang: d.jenis_barang ?? '',
+    harga: d.harga,
+    fee_teknisi: d.fee_teknisi,
+    foto_key: d.foto_key ?? '',
+  };
+  if (!canSeeFee(viewer, d.id_teknisi)) delete view.fee_teknisi;
+  return view;
+}
+
+function orderCore(o, lk) {
+  return {
+    id_order: o.id_order,
+    tanggal_masuk: o.tanggal_masuk,
+    id_pelanggan: o.id_pelanggan,
+    id_penginput: o.id_penginput,
+    id_pengantar: o.id_pengantar || null,
+    nama_pengantar: o.id_pengantar ? (lk.namaUser.get(o.id_pengantar) ?? null) : null,
+    jenis_antar: o.jenis_antar,
+    subtotal: o.subtotal,
+    ongkir: o.ongkir ?? 0,
+    total: o.total,
+    metode_bayar: o.metode_bayar,
+    status: o.status,
+    tanggal_selesai: o.tanggal_selesai ?? '',
+    dibuat_pada: o.dibuat_pada,
+  };
+}
+
+/** Baris untuk daftar: pelanggan ringkas + ringkasan item. */
+function orderListView(o, details, lk) {
+  const p = lk.pelanggan.get(o.id_pelanggan);
+  const items = [...details].sort(byIdDetail);
+  return {
+    ...orderCore(o, lk),
+    pelanggan: { id_pelanggan: o.id_pelanggan, nama: p?.nama ?? '', no_hp: p?.no_hp ?? '' },
+    jumlah_item: items.length,
+    ringkasan_item: items.map((d) => lk.layanan.get(d.id_layanan)?.nama_layanan ?? d.id_layanan).join(', '),
+  };
+}
+
+/** Balasan lengkap GET/PATCH /api/orders/:id. */
+function orderDetailView(o, details, lk, viewer) {
+  const p = lk.pelanggan.get(o.id_pelanggan);
+  return {
+    ...orderCore(o, lk),
+    nama_penginput: lk.namaUser.get(o.id_penginput) ?? null,
+    pelanggan: p ? publicCustomer(p) : null,
+    items: [...details].sort(byIdDetail).map((d) => itemView(d, lk, viewer)),
+  };
+}
+
+const detailsOf = (data, id_order) => data.Detail_Order.filter((d) => d.id_order === id_order);
+
+function findOrder(data, id) {
+  const order = data.Order.find((o) => o.id_order === id);
+  if (!order) throw new HttpError(404, 'Order tidak ditemukan');
+  return order;
+}
+
+function validMetode(v) {
+  if (!METODE_BAYAR.includes(v)) throw new HttpError(400, 'Metode bayar harus Cash atau QRIS');
+  return v;
+}
+
+/** id pengguna aktif (teknisi/pengantar); `label` dipakai di pesan error. */
+function activeUserId(users, id, label) {
+  const u = typeof id === 'string' ? users.find((x) => x.id_pengguna === id.trim()) : null;
+  if (!u || u.aktif !== true) throw new HttpError(400, `${label} tidak valid`);
+  return u.id_pengguna;
+}
+
+function listOrders({ url, user, data }) {
+  const q = url.searchParams;
+  const status = q.get('status') || '';
+  if (status && ![STATUS.PROSES, STATUS.SELESAI].includes(status)) throw new HttpError(400, 'Status harus Proses atau Selesai');
+  const from = q.get('from') || '';
+  const to = q.get('to') || '';
+  if ((from && !isValidDate(from)) || (to && !isValidDate(to))) throw new HttpError(400, 'Tanggal harus berformat YYYY-MM-DD');
+  const kata = (q.get('q') ?? '').trim().toLowerCase();
+  const hp = /^[\d\s+\-()]+$/.test(kata) ? phonePattern(kata) : null; // q berisi huruf = bukan no. HP
+  const saya = q.get('pengantar') === 'me';
+
+  const lk = lookups(data);
+  const perOrder = new Map();
+  for (const d of data.Detail_Order) {
+    if (!perOrder.has(d.id_order)) perOrder.set(d.id_order, []);
+    perOrder.get(d.id_order).push(d);
+  }
+
+  const orders = data.Order.filter((o) => {
+    if (status && o.status !== status) return false;
+    if ((from || to) && !inRange(o.tanggal_masuk, from, to)) return false;
+    if (saya && o.id_pengantar !== user.id_pengguna) return false;
+    if (kata) {
+      const p = lk.pelanggan.get(o.id_pelanggan);
+      const cocok =
+        String(o.id_order).toLowerCase().includes(kata) ||
+        String(p?.nama ?? '').toLowerCase().includes(kata) ||
+        (hp && p && storedPhone(p).includes(hp));
+      if (!cocok) return false;
+    }
+    return true;
+  })
+    .sort(
+      (a, b) =>
+        String(b.dibuat_pada).localeCompare(String(a.dibuat_pada)) || String(b.id_order).localeCompare(String(a.id_order)),
+    )
+    .map((o) => orderListView(o, perOrder.get(o.id_order) ?? [], lk));
+  return json({ orders });
+}
+
+function getOrder({ params, user, data }) {
+  const order = findOrder(data, params.id);
+  return json(orderDetailView(order, detailsOf(data, order.id_order), lookups(data), user));
+}
+
+function getNota({ params, data }) {
+  const order = findOrder(data, params.id);
+  const p = data.Pelanggan.find((x) => x.id_pelanggan === order.id_pelanggan);
+  const text = buildNotaText(order, detailsOf(data, order.id_order), p, toLayananMap(data.Layanan));
+  return json({ text, wa_url: buildWaUrl(p?.no_hp, text) });
+}
+
+async function createOrder({ request, env, user, data }) {
+  const body = await readJson(request);
+  const pelanggan = typeof body.id_pelanggan === 'string' ? data.Pelanggan.find((p) => p.id_pelanggan === body.id_pelanggan) : null;
+  if (!pelanggan) throw new HttpError(400, 'Pelanggan tidak ditemukan');
+  if (!Array.isArray(body.items) || body.items.length === 0) throw new HttpError(400, 'Order minimal berisi 1 item');
+  body.items.forEach((it, i) => {
+    if (!it || typeof it !== 'object' || typeof it.id_layanan !== 'string' || !it.id_layanan) {
+      throw new HttpError(400, `Item ${i + 1}: layanan wajib dipilih`);
+    }
+    const jb = it.jenis_barang;
+    if (jb !== undefined && jb !== null && typeof jb !== 'string') throw new HttpError(400, `Item ${i + 1}: jenis barang harus teks`);
+    if (String(jb ?? '').trim().length > MAX_JENIS_BARANG) {
+      throw new HttpError(400, `Item ${i + 1}: jenis barang maksimal ${MAX_JENIS_BARANG} karakter`);
+    }
+  });
+  const metode_bayar = validMetode(body.metode_bayar);
+  if (body.ongkir !== undefined && body.ongkir !== null && !Number.isInteger(body.ongkir)) {
+    throw new HttpError(400, 'Ongkir harus bilangan bulat ≥ 0');
+  }
+
+  // Harga & fee disalin dari sheet Layanan (BR-04); angka dari browser tidak dipakai.
+  const calc = calcOrder(body.items, toLayananMap(data.Layanan), {
+    jenis_antar: body.jenis_antar,
+    ongkir: body.ongkir,
+    id_pengantar: body.id_pengantar,
+  });
+  calc.items.forEach((it, i) => {
+    if (it.id_teknisi) activeUserId(data.Pengguna, it.id_teknisi, `Teknisi item ${i + 1}`);
+  });
+  if (calc.id_pengantar) activeUserId(data.Pengguna, calc.id_pengantar, 'Pengantar');
+
+  const id_order = nextId('PTL', data.Order.map((o) => o.id_order), todayJakarta());
+  const dibuat_pada = nowJakarta();
+  const orderRow = {
+    id_order,
+    tanggal_masuk: todayJakarta(),
+    id_pelanggan: pelanggan.id_pelanggan,
+    id_penginput: user.id_pengguna,
+    id_pengantar: calc.id_pengantar,
+    jenis_antar: calc.jenis_antar,
+    subtotal: calc.subtotal,
+    ongkir: calc.ongkir,
+    total: calc.total,
+    metode_bayar,
+    status: STATUS.PROSES,
+    tanggal_selesai: '',
+    dibuat_pada,
+  };
+  const detailRows = calc.items.map((it, i) => ({
+    id_detail: detailId(id_order, i + 1),
+    id_order,
+    id_layanan: it.id_layanan,
+    id_teknisi: it.id_teknisi,
+    jenis_barang: it.jenis_barang,
+    harga: it.harga,
+    fee_teknisi: it.fee_teknisi,
+    foto_key: '',
+  }));
+
+  // NFR-04: Order + Detail_Order dalam satu operasi tulis.
+  await batchWrite(env, { append: { Order: [orderRow], Detail_Order: detailRows } });
+  const finalId = await resolveDuplicateId(env, orderRow, detailRows);
+  if (finalId !== id_order) {
+    orderRow.id_order = finalId;
+    detailRows.forEach((d, i) => {
+      d.id_order = finalId;
+      d.id_detail = detailId(finalId, i + 1);
+    });
+  }
+
+  const text = buildNotaText(orderRow, detailRows, pelanggan, toLayananMap(data.Layanan));
+  return json(
+    {
+      id_order: finalId,
+      subtotal: calc.subtotal,
+      jenis_antar: calc.jenis_antar,
+      ongkir: calc.ongkir,
+      total: calc.total,
+      items: detailRows.map((d) => ({
+        id_detail: d.id_detail,
+        harga: d.harga,
+        ...(canSeeFee(user, d.id_teknisi) ? { fee_teknisi: d.fee_teknisi } : {}),
+      })),
+      wa_url: buildWaUrl(pelanggan.no_hp, text),
+    },
+    201,
+  );
+}
+
+/**
+ * PRD §10: setelah append, cek ulang id dobel (dua staf menyimpan bersamaan). Pembacaan ini
+ * satu-satunya batchGet tambahan di POST. Jika ada baris lain ber-id sama yang lebih dulu
+ * ditulis, order kita diganti id-nya menjadi '<id>-B' (beserta id detail). Mengembalikan id akhir.
+ */
+async function resolveDuplicateId(env, orderRow, detailRows) {
+  const id = orderRow.id_order;
+  const after = await batchGet(env, ['Order', 'Detail_Order']);
+  const dups = after.Order.filter((o) => o.id_order === id);
+  if (dups.length < 2) return id;
+  const mine = dups.filter((o) => o.id_penginput === orderRow.id_penginput && o.dibuat_pada === orderRow.dibuat_pada).pop();
+  if (!mine || mine._row === Math.min(...dups.map((o) => o._row))) return id; // kita yang lebih dulu
+
+  const newId = `${id}-B`;
+  const myDetails = after.Detail_Order.filter((d) => d.id_order === id).slice(-detailRows.length);
+  await batchUpdate(env, [
+    { sheet: 'Order', row: mine._row, values: { id_order: newId } },
+    ...myDetails.map((d, i) => ({
+      sheet: 'Detail_Order',
+      row: d._row,
+      values: { id_order: newId, id_detail: detailId(newId, i + 1) },
+    })),
+  ]);
+  return newId;
+}
+
+async function updateOrder({ request, env, user, data, params }) {
+  const order = findOrder(data, params.id);
+  const body = await readJson(request);
+  if (!['items', 'id_pengantar', 'metode_bayar', 'status'].some((k) => body[k] !== undefined)) {
+    throw new HttpError(400, 'Tidak ada data yang diubah');
+  }
+
+  const wasSelesai = order.status === STATUS.SELESAI;
+  if (wasSelesai && user.peran !== 'owner') throw new HttpError(403, 'Order yang sudah Selesai hanya bisa diubah owner');
+  if (body.status !== undefined && ![STATUS.PROSES, STATUS.SELESAI].includes(body.status)) {
+    throw new HttpError(400, 'Status harus Proses atau Selesai');
+  }
+  const cancel = wasSelesai && body.status === STATUS.PROSES;
+  const finish = !wasSelesai && body.status === STATUS.SELESAI;
+  if (wasSelesai && body.status === STATUS.SELESAI) throw new HttpError(400, 'Order sudah Selesai');
+  // Mengubah teknisi/pengantar pada order Selesai akan membuat Fee_Staf tidak sinkron.
+  if (wasSelesai && !cancel) throw new HttpError(400, 'Batalkan status Selesai dulu sebelum mengubah data order');
+
+  const orderValues = {};
+  const myDetails = detailsOf(data, order.id_order);
+  const detailValues = new Map(); // id_detail → { id_teknisi }
+
+  if (body.items !== undefined) {
+    if (!Array.isArray(body.items) || body.items.length === 0) throw new HttpError(400, 'items harus berisi minimal 1 item');
+    for (const it of body.items) {
+      const d = it && typeof it.id_detail === 'string' ? myDetails.find((x) => x.id_detail === it.id_detail) : null;
+      if (!d) throw new HttpError(400, 'Item bukan bagian dari order ini');
+      if (it.id_teknisi === undefined) throw new HttpError(400, 'id_teknisi wajib ada (isi null untuk mengosongkan)');
+      const tid = it.id_teknisi === null || it.id_teknisi === '' ? '' : activeUserId(data.Pengguna, it.id_teknisi, 'Teknisi');
+      detailValues.set(d.id_detail, { id_teknisi: tid });
+    }
+  }
+  if (body.id_pengantar !== undefined) {
+    const err = validateDelivery({ jenis_antar: order.jenis_antar, ongkir: order.ongkir, id_pengantar: body.id_pengantar });
+    if (err) throw new HttpError(400, err);
+    if (typeof body.id_pengantar === 'string' && body.id_pengantar.trim()) {
+      orderValues.id_pengantar = activeUserId(data.Pengguna, body.id_pengantar, 'Pengantar');
+    }
+  }
+  if (body.metode_bayar !== undefined) orderValues.metode_bayar = validMetode(body.metode_bayar);
+
+  const mergedDetails = myDetails.map((d) => (detailValues.has(d.id_detail) ? { ...d, ...detailValues.get(d.id_detail) } : d));
+  const staleFees = data.Fee_Staf.filter((f) => f.id_order === order.id_order);
+  const write = { append: {}, update: [], remove: [] };
+
+  if (cancel) {
+    Object.assign(orderValues, { status: STATUS.PROSES, tanggal_selesai: '' });
+    write.remove.push(...staleFees.map((f) => ({ sheet: 'Fee_Staf', row: f._row })));
+  } else if (finish) {
+    Object.assign(orderValues, { status: STATUS.SELESAI, tanggal_selesai: todayJakarta() });
+    const feeRows = buildFeeRows({ ...order, ...orderValues }, mergedDetails); // RuleError → 400
+    write.append.Fee_Staf = feeRows;
+    write.remove.push(...staleFees.map((f) => ({ sheet: 'Fee_Staf', row: f._row }))); // sisa data lama, id fee akan bentrok
+  }
+
+  if (Object.keys(orderValues).length) write.update.push({ sheet: 'Order', row: order._row, values: orderValues });
+  for (const d of myDetails) {
+    const v = detailValues.get(d.id_detail);
+    if (v && v.id_teknisi !== (d.id_teknisi || '')) write.update.push({ sheet: 'Detail_Order', row: d._row, values: v });
+  }
+  await batchWrite(env, write);
+
+  return json(orderDetailView({ ...order, ...orderValues }, mergedDetails, lookups(data), user));
+}
+
+// ---------------------------------------------------------------------------
 // Tabel route
 // ---------------------------------------------------------------------------
 
@@ -418,11 +768,11 @@ const routes = [
   ['GET', 'customers', requireAuth(searchCustomers, { sheets: ['Pelanggan'] })],
   ['POST', 'customers', requireAuth(createCustomer, { sheets: ['Pelanggan'] })],
 
-  ['GET', 'orders', notImplemented],
-  ['POST', 'orders', notImplemented],
-  ['GET', 'orders/:id', notImplemented],
-  ['PATCH', 'orders/:id', notImplemented],
-  ['GET', 'orders/:id/nota', notImplemented],
+  ['GET', 'orders', requireAuth(listOrders, { sheets: ORDER_SHEETS })],
+  ['POST', 'orders', requireAuth(createOrder, { sheets: ORDER_SHEETS })],
+  ['GET', 'orders/:id', requireAuth(getOrder, { sheets: ORDER_SHEETS })],
+  ['PATCH', 'orders/:id', requireAuth(updateOrder, { sheets: [...ORDER_SHEETS, 'Fee_Staf'] })],
+  ['GET', 'orders/:id/nota', requireAuth(getNota, { sheets: ORDER_SHEETS })],
 
   ['POST', 'upload', notImplemented],
   ['GET', 'foto/*', notImplemented],

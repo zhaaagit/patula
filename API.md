@@ -242,6 +242,8 @@ Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (
   ]
 }
 ```
+**Visibilitas fee (BR-11):** untuk **staf**, `fee_teknisi` pada item hanya ada jika `id_teknisi` item = pengguna login; pada item lain (termasuk yang belum punya teknisi) kuncinya **tidak dikirim**. Owner menerima semua. Aturan sama berlaku untuk balasan `PATCH` dan `201` dari `POST`. UI jangan bergantung pada `fee_teknisi` untuk item orang lain.
+
 Foto ditampilkan dengan `<img src={fotoUrl(item.foto_key)}>` (null jika `foto_key` kosong). Error: `404`.
 
 ### POST `/api/orders` · semua

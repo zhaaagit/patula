@@ -257,3 +257,26 @@ describe('ensureSheets', () => {
     await expect(ensureSheets(env)).rejects.toThrow(/Header sheet Layanan tidak sesuai PRD §10/);
   });
 });
+
+describe('batchWrite remove', () => {
+  it('hapus baris = deleteDimension, paling akhir dan dari baris terbawah', async () => {
+    const { sheetsCalls } = mockFetch((c) => {
+      if (c.url.includes('fields=sheets')) {
+        return json({ sheets: Object.keys(SCHEMA).map((title, i) => ({ properties: { title, sheetId: 100 + i } })) });
+      }
+      return json({ replies: [] });
+    });
+    await batchWrite(env, {
+      update: [{ sheet: 'Order', row: 3, values: { status: 'Proses', tanggal_selesai: '' } }],
+      remove: [{ sheet: 'Fee_Staf', row: 4 }, { sheet: 'Fee_Staf', row: 9 }],
+    });
+    const writes = sheetsCalls().filter((c) => c.url.endsWith(':batchUpdate'));
+    expect(writes).toHaveLength(1);
+    const reqs = writes[0].body.requests;
+    expect(reqs.slice(-2).map((r) => r.deleteDimension.range)).toEqual([
+      { sheetId: 105, dimension: 'ROWS', startIndex: 8, endIndex: 9 },
+      { sheetId: 105, dimension: 'ROWS', startIndex: 3, endIndex: 4 },
+    ]);
+    expect(reqs.slice(0, -2).every((r) => r.updateCells)).toBe(true);
+  });
+});
