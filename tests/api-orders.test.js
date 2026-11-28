@@ -131,6 +131,38 @@ describe('POST /api/orders', () => {
     expect(store.Detail_Order[1].id_teknisi).toBeNull();
   });
 
+  it('BR-15: dua treatment satu barang (teknisi berbeda) berbagi id_barang; barang lain beda', async () => {
+    const r = await call('POST', 'orders', {
+      body: orderBody({
+        jenis_antar: 'ambil_sendiri', ongkir: 0, id_pengantar: null,
+        items: [
+          { id_layanan: 'LAY-001', jenis_barang: 'Sneakers putih', id_teknisi: 'USR-02', barang_ke: 1 },
+          { id_layanan: 'LAY-002', jenis_barang: 'Sneakers putih', id_teknisi: 'USR-03', barang_ke: 1 },
+          { id_layanan: 'LAY-001', jenis_barang: 'Sepatu hitam', id_teknisi: 'USR-02', barang_ke: 2 },
+        ],
+      }),
+    });
+    expect(r.status).toBe(201);
+    expect(r.body.items.map((i) => i.id_barang)).toEqual([`${idNota(1)}-B1`, `${idNota(1)}-B1`, `${idNota(1)}-B2`]);
+    expect(store.Detail_Order.map((d) => d.id_barang)).toEqual([`${idNota(1)}-B1`, `${idNota(1)}-B1`, `${idNota(1)}-B2`]);
+    expect(store.Detail_Order.map((d) => d.id_teknisi)).toEqual(['USR-02', 'USR-03', 'USR-02']);
+    const det = await call('GET', `orders/${idNota(1)}`, { user: 'owner' });
+    expect(det.body.items.map((i) => i.id_barang)).toEqual([`${idNota(1)}-B1`, `${idNota(1)}-B1`, `${idNota(1)}-B2`]);
+  });
+
+  it('BR-15: jenis_barang beda dalam satu barang → 400, tidak ada yang ditulis', async () => {
+    const r = await call('POST', 'orders', {
+      body: orderBody({
+        items: [
+          { id_layanan: 'LAY-001', jenis_barang: 'A', barang_ke: 1 },
+          { id_layanan: 'LAY-002', jenis_barang: 'B', barang_ke: 1 },
+        ],
+      }),
+    });
+    expect(r.status).toBe(400);
+    expect(calls.batchWrite).toHaveLength(0);
+  });
+
   it('nomor nota urut per hari dan tidak percaya angka dari browser', async () => {
     await call('POST', 'orders', { body: orderBody() });
     const r = await call('POST', 'orders', {
@@ -173,6 +205,8 @@ describe('POST /api/orders', () => {
     expect(r.status).toBe(201);
     expect(r.body.id_order).toBe(`${idNota(1)}-B`);
     expect(r.body.items[0].id_detail).toBe(`${idNota(1)}-B-01`);
+    expect(r.body.items.map((i) => i.id_barang)).toEqual([`${idNota(1)}-B-B1`, `${idNota(1)}-B-B2`]);
+    expect(store.Detail_Order.slice(1).map((d) => d.id_barang)).toEqual([`${idNota(1)}-B-B1`, `${idNota(1)}-B-B2`]);
     expect(store.Order.map((o) => o.id_order)).toEqual([idNota(1), `${idNota(1)}-B`]);
     expect(store.Detail_Order.map((d) => d.id_detail)).toEqual([idNota(1) + '-01', `${idNota(1)}-B-01`, `${idNota(1)}-B-02`]);
     expect(decodeURIComponent(r.body.wa_url)).toContain(`No. Nota : ${idNota(1)}-B`);

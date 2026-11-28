@@ -86,6 +86,7 @@ login, master layanan, pelanggan, input order multi-item, upload foto ke R2, not
 | BR-11 | Staf tidak bisa melihat laba maupun fee/ongkir orang lain. |
 | BR-12 | Semua tanggal memakai zona waktu `Asia/Jakarta`. |
 | BR-13 | Setiap order punya `jenis_antar` dengan tiga nilai: `ambil_sendiri`, `antar_gratis` (area gratis), `antar_berbayar` (luar area). Aturan isiannya ada di tabel §6.1. |
+| BR-15 | Satu baris `Detail_Order` = satu **treatment**. Beberapa treatment pada **satu barang** (mis. satu sepatu: Deep Clean + Repaint Sol) memakai `id_barang` yang sama dan boleh dikerjakan teknisi berbeda. Fee tetap per treatment (BR-05, BR-06). `jenis_barang` harus sama dalam satu `id_barang`. Foto dimiliki barang, bukan treatment (F-05). *(Perubahan PRD disetujui owner.)* |
 | BR-14 | Ongkir tidak dihitung otomatis dari jarak atau tarif ojol. Staf mengecek estimasi harga di aplikasi ojol, lalu mengetik nominalnya; sistem hanya memvalidasi dan membagikannya ke pengantar. |
 
 ### 6.1 Area antar-jemput & ongkir (batas zona ditentukan owner)
@@ -134,13 +135,13 @@ Prioritas: **P0** = wajib untuk demo Tahap 4 · **P1** = penting, dikerjakan jik
 
 ### F-04 Input order · P0
 *Sebagai staf, saya ingin mencatat order satu nota berisi banyak item.*
-- [ ] Form berisi: pelanggan, daftar item (layanan, jenis barang, teknisi, foto), **jenis antar-jemput** (`ambil_sendiri` / `antar_gratis` / `antar_berbayar`), ongkir, pengantar, metode bayar.
-- [ ] Item bisa ditambah/dihapus sebelum disimpan; minimal 1 item.
+- [ ] Form berisi: pelanggan, daftar barang (jenis barang, foto), tiap barang berisi satu atau lebih treatment (layanan, teknisi), **jenis antar-jemput** (`ambil_sendiri` / `antar_gratis` / `antar_berbayar`), ongkir, pengantar, metode bayar.
+- [ ] Barang dan treatment bisa ditambah/dihapus sebelum disimpan; minimal 1 barang dengan 1 treatment. Satu barang boleh punya banyak treatment dengan teknisi berbeda (BR-15).
 - [ ] Subtotal dan total dihitung otomatis di layar; backend **menghitung ulang** dari harga di sheet Layanan (tidak percaya angka dari browser).
 - [ ] Kolom ongkir terkunci `0` untuk `ambil_sendiri` dan `antar_gratis`; terbuka dan wajib > 0 hanya untuk `antar_berbayar`.
 - [ ] Untuk `antar_gratis` dan `antar_berbayar`, kolom pengantar wajib diisi (staf/owner); untuk `ambil_sendiri` harus kosong. Backend menolak ongkir > 0 pada jenis selain `antar_berbayar` (NFR-07).
 - [ ] Satu nota hanya punya **satu** ongkir dan **satu** pengantar, walaupun jemput dan antar dilakukan terpisah.
-- [ ] Teknisi per item boleh dikosongkan saat input dan diisi sebelum Selesai.
+- [ ] Teknisi per treatment boleh dikosongkan saat input dan diisi sebelum Selesai.
 - [ ] Simpan → nomor nota otomatis `PTL-YYMMDD-NNN` (urut per hari), status `Proses`.
 - [ ] Satu order disimpan dengan **satu** permintaan tulis ke Google Sheets (lihat NFR-04).
 - [ ] Setelah tersimpan, tampil ringkasan nota dan tombol **Kirim Nota WA**.
@@ -152,7 +153,7 @@ Prioritas: **P0** = wajib untuk demo Tahap 4 · **P1** = penting, dikerjakan jik
 - [ ] Ukuran setelah kompres maks 1 MB; format selain JPG/PNG/WEBP ditolak.
 - [ ] File disimpan di R2 dengan kunci `orders/{id_order}/{id_detail}.jpg`; hanya kunci yang disimpan di sheet.
 - [ ] Foto bisa dilihat dari detail order lewat endpoint backend (bucket tidak publik).
-- [ ] Foto opsional per item (tidak memblokir simpan order).
+- [ ] Foto opsional per **barang** (tidak memblokir simpan order); disimpan di baris treatment pertama barang itu, kolom `foto_key` baris lain kosong.
 
 ### F-06 Nota WhatsApp · P0
 *Sebagai staf, saya ingin mengirim nota ke pelanggan dengan satu klik.*
@@ -284,7 +285,7 @@ Satu entitas = satu sheet. Baris 1 = header persis seperti nama kolom di bawah.
 | **Pelanggan** | `id_pelanggan`, `nama`, `no_hp`, `alamat`, `dibuat_pada` |
 | **Layanan** | `id_layanan`, `nama_layanan`, `harga`, `fee_teknisi`, `aktif` |
 | **Order** | `id_order`, `tanggal_masuk`, `id_pelanggan`, `id_penginput`, `id_pengantar`, `jenis_antar`, `subtotal`, `ongkir`, `total`, `metode_bayar`, `status`, `tanggal_selesai`, `dibuat_pada` |
-| **Detail_Order** | `id_detail`, `id_order`, `id_layanan`, `id_teknisi`, `jenis_barang`, `harga`, `fee_teknisi`, `foto_key` |
+| **Detail_Order** | `id_detail`, `id_order`, `id_layanan`, `id_teknisi`, `jenis_barang`, `harga`, `fee_teknisi`, `foto_key`, `id_barang` |
 | **Fee_Staf** | `id_fee`, `id_order`, `id_pengguna`, `jenis` (fee/ongkir), `nominal`, `tanggal` |
 | **Pengeluaran** | `id_pengeluaran`, `tanggal`, `kategori`, `nominal`, `keterangan`, `id_pencatat`, `dibuat_pada` |
 
@@ -294,6 +295,7 @@ Satu entitas = satu sheet. Baris 1 = header persis seperti nama kolom di bawah.
 | --- | --- | --- |
 | Order (= no. nota) | `PTL-YYMMDD-NNN` | `PTL-261119-003` |
 | Detail_Order | `{id_order}-NN` | `PTL-261119-003-02` |
+| Barang (`Detail_Order.id_barang`) | `{id_order}-B{N}` | `PTL-261119-003-B1` |
 | Pelanggan | `PLG-NNNN` | `PLG-0042` |
 | Layanan | `LAY-NNN` | `LAY-007` |
 | Pengguna | `USR-NN` | `USR-03` |
@@ -334,8 +336,8 @@ Semua endpoint di bawah `/api`, format JSON, butuh cookie sesi kecuali login. Pe
 {
   "id_pelanggan": "PLG-0042",
   "items": [
-    { "id_layanan": "LAY-002", "jenis_barang": "Sneakers putih", "id_teknisi": "USR-02" },
-    { "id_layanan": "LAY-012", "jenis_barang": "Sneakers putih (sol)", "id_teknisi": null }
+    { "id_layanan": "LAY-002", "jenis_barang": "Sneakers putih", "id_teknisi": "USR-02", "barang_ke": 1 },
+    { "id_layanan": "LAY-012", "jenis_barang": "Sneakers putih", "id_teknisi": null, "barang_ke": 1 }
   ],
   "jenis_antar": "antar_berbayar",
   "ongkir": 10000,
@@ -354,14 +356,14 @@ Balasan `201`:
   "ongkir": 10000,
   "total": 75000,
   "items": [
-    { "id_detail": "PTL-261119-003-01", "harga": 25000, "fee_teknisi": 7500 },
-    { "id_detail": "PTL-261119-003-02", "harga": 40000, "fee_teknisi": 12000 }
+    { "id_detail": "PTL-261119-003-01", "id_barang": "PTL-261119-003-B1", "harga": 25000, "fee_teknisi": 7500 },
+    { "id_detail": "PTL-261119-003-02", "id_barang": "PTL-261119-003-B1", "harga": 40000, "fee_teknisi": 12000 }
   ],
   "wa_url": "https://wa.me/62812xxxx?text=..."
 }
 ```
 
-Foto diunggah **setelah** order tersimpan, per item, memakai `id_detail` dari balasan.
+`barang_ke` (opsional, bilangan bulat ≥ 1) mengelompokkan treatment ke satu barang; item tanpa `barang_ke` dianggap barang tersendiri. Foto diunggah **setelah** order tersimpan, per barang, memakai `id_detail` mana pun milik barang itu.
 
 ## 12. Halaman antarmuka
 

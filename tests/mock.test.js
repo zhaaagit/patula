@@ -20,7 +20,7 @@ describe('mock API', () => {
     });
     expect(res.id_order).toMatch(/^PTL-\d{6}-\d{3}$/);
     expect(res).toMatchObject({ subtotal: 65000, ongkir: 10000, total: 75000, jenis_antar: 'antar_berbayar' });
-    expect(res.items[1]).toEqual({ id_detail: `${res.id_order}-02`, harga: 40000, fee_teknisi: 12000 });
+    expect(res.items[1]).toEqual({ id_detail: `${res.id_order}-02`, id_barang: `${res.id_order}-B2`, harga: 40000, fee_teknisi: 12000 });
     expect(res.wa_url).toMatch(/^https:\/\/wa\.me\/628\d+\?text=/);
   });
 

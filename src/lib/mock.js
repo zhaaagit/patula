@@ -106,9 +106,9 @@ function buildFeeRows(order) {
   }));
 }
 
-// Seed order: [hariMundur, id_pelanggan, [[id_layanan, jenis_barang, id_teknisi]], jenis_antar, ongkir, id_pengantar, metode, selesaiHariMundur|null]
+// Seed order: [hariMundur, id_pelanggan, [[id_layanan, jenis_barang, id_teknisi, barang_ke?]], jenis_antar, ongkir, id_pengantar, metode, selesaiHariMundur|null]
 const SEED_ORDERS = [
-  [6, 'PLG-0001', [['LAY-002', 'Sneakers putih', 'USR-02'], ['LAY-012', 'Sneakers putih (sol)', 'USR-03']], 'antar_berbayar', 10000, 'USR-03', 'QRIS', 4],
+  [6, 'PLG-0001', [['LAY-002', 'Sneakers putih', 'USR-02', 1], ['LAY-012', 'Sneakers putih', 'USR-03', 1]], 'antar_berbayar', 10000, 'USR-03', 'QRIS', 4],
   [5, 'PLG-0002', [['LAY-009', 'Tas ransel hitam', 'USR-02']], 'ambil_sendiri', 0, null, 'Cash', 3],
   [4, 'PLG-0003', [['LAY-003', 'Sepatu kanvas', 'USR-03'], ['LAY-010', 'Topi baseball', 'USR-03']], 'antar_gratis', 0, 'USR-02', 'Cash', 2],
   [3, 'PLG-0004', [['LAY-033', 'Helm full face', 'USR-02']], 'antar_berbayar', 15000, 'USR-01', 'QRIS', 1],
@@ -121,13 +121,17 @@ for (const [ago, idPlg, items, jenis_antar, ongkir, id_pengantar, metode_bayar, 
   const n = db.order.filter((o) => o.tanggal_masuk === tgl).length + 1;
   const id_order = `PTL-${yymmdd(tgl)}-${String(n).padStart(3, '0')}`;
   let subtotal = 0;
-  items.forEach(([id_layanan, jenis_barang, id_teknisi], i) => {
+  const nomorBarang = new Map();
+  items.forEach(([id_layanan, jenis_barang, id_teknisi, ke], i) => {
     const l = layananById(id_layanan);
     subtotal += l.harga;
+    const kunci = ke ?? `#${i}`;
+    if (!nomorBarang.has(kunci)) nomorBarang.set(kunci, nomorBarang.size + 1);
     db.detail.push({
       id_detail: `${id_order}-${String(i + 1).padStart(2, '0')}`,
       id_order, id_layanan, id_teknisi, jenis_barang,
       harga: l.harga, fee_teknisi: l.fee_teknisi, foto_key: '',
+      id_barang: `${id_order}-B${nomorBarang.get(kunci)}`,
     });
   });
   const order = {
@@ -356,11 +360,15 @@ export async function createOrder(data) {
   const tgl = todayYmd();
   const n = db.order.filter((o) => o.tanggal_masuk === tgl).length + 1;
   const id_order = `PTL-${yymmdd(tgl)}-${String(n).padStart(3, '0')}`;
+  const nomorBarang = new Map();
   const rows = items.map((it, i) => {
     const l = layananById(it.id_layanan);
     if (!l || !l.aktif) fail(400, `Layanan item ${i + 1} tidak valid`);
     if (it.id_teknisi && !userById(it.id_teknisi)) fail(400, `Teknisi item ${i + 1} tidak valid`);
+    const kunci = it.barang_ke ?? `#${i}`;
+    if (!nomorBarang.has(kunci)) nomorBarang.set(kunci, nomorBarang.size + 1);
     return {
+      id_barang: `${id_order}-B${nomorBarang.get(kunci)}`,
       id_detail: `${id_order}-${String(i + 1).padStart(2, '0')}`,
       id_order, id_layanan: l.id_layanan, id_teknisi: it.id_teknisi || null,
       jenis_barang: String(it.jenis_barang ?? '').trim(),
@@ -378,7 +386,7 @@ export async function createOrder(data) {
   db.detail.push(...rows);
   return {
     id_order, subtotal, jenis_antar, ongkir, total: order.total,
-    items: rows.map(({ id_detail, harga, fee_teknisi }) => ({ id_detail, harga, fee_teknisi })),
+    items: rows.map(({ id_detail, id_barang, harga, fee_teknisi }) => ({ id_detail, id_barang, harga, fee_teknisi })),
     wa_url: notaFor(order).wa_url,
   };
 }
@@ -471,8 +479,10 @@ export async function uploadFoto(idOrder, idDetail, file) {
   if (!d) fail(400, 'Item tidak ada di order ini');
   if (file && !['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) fail(400, 'Format foto harus JPG, PNG, atau WEBP');
   if (file && file.size > 1024 * 1024) fail(400, 'Ukuran foto maksimal 1 MB');
-  d.foto_key = `orders/${idOrder}/${idDetail}.jpg`;
-  return { foto_key: d.foto_key };
+  // Foto per barang: disimpan di treatment pertama barang itu.
+  const target = db.detail.filter((x) => x.id_order === idOrder && x.id_barang === d.id_barang).sort((a, b) => a.id_detail.localeCompare(b.id_detail))[0] || d;
+  target.foto_key = `orders/${idOrder}/${target.id_detail}.jpg`;
+  return { foto_key: target.foto_key, id_detail: target.id_detail };
 }
 
 // ---------- Pengeluaran ----------

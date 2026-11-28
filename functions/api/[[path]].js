@@ -19,6 +19,7 @@ import {
   METODE_BAYAR,
   nextId,
   detailId,
+  barangId,
   normalizePhone,
   feeDefault,
   nowJakarta,
@@ -458,10 +459,11 @@ function itemView(d, { namaUser, layanan }, viewer) {
     nama_layanan: layanan.get(d.id_layanan)?.nama_layanan ?? d.id_layanan,
     id_teknisi: d.id_teknisi || null,
     nama_teknisi: d.id_teknisi ? (namaUser.get(d.id_teknisi) ?? null) : null,
+    id_barang: d.id_barang || d.id_detail, // baris lama tanpa id_barang = barang tersendiri
     jenis_barang: d.jenis_barang ?? '',
     harga: d.harga,
     fee_teknisi: d.fee_teknisi,
-    foto_key: d.foto_key ?? '',
+    foto_key: d.foto_key ?? '', // BR-15: foto per barang, tersimpan di treatment pertama barang itu
   };
   if (!canSeeFee(viewer, d.id_teknisi)) delete view.fee_teknisi;
   return view;
@@ -638,6 +640,7 @@ async function createOrder({ request, env, user, data }) {
     harga: it.harga,
     fee_teknisi: it.fee_teknisi,
     foto_key: '',
+    id_barang: barangId(id_order, it.barang_ke),
   }));
 
   // NFR-04: Order + Detail_Order dalam satu operasi tulis.
@@ -649,6 +652,7 @@ async function createOrder({ request, env, user, data }) {
     detailRows.forEach((d, i) => {
       d.id_order = finalId;
       d.id_detail = detailId(finalId, i + 1);
+      d.id_barang = finalId + d.id_barang.slice(id_order.length);
     });
   }
 
@@ -662,6 +666,7 @@ async function createOrder({ request, env, user, data }) {
       total: calc.total,
       items: detailRows.map((d) => ({
         id_detail: d.id_detail,
+        id_barang: d.id_barang,
         harga: d.harga,
         ...(canSeeFee(user, d.id_teknisi) ? { fee_teknisi: d.fee_teknisi } : {}),
       })),
@@ -691,7 +696,11 @@ async function resolveDuplicateId(env, orderRow, detailRows) {
     ...myDetails.map((d, i) => ({
       sheet: 'Detail_Order',
       row: d._row,
-      values: { id_order: newId, id_detail: detailId(newId, i + 1) },
+      values: {
+        id_order: newId,
+        id_detail: detailId(newId, i + 1),
+        id_barang: newId + detailRows[i].id_barang.slice(id.length),
+      },
     })),
   ]);
   return newId;
@@ -935,10 +944,15 @@ async function uploadFoto({ request, env, url, user, data }) {
   const type = sniffImage(bytes);
   if (!type) throw new HttpError(400, 'Isi file bukan gambar JPG, PNG, atau WEBP');
 
-  const foto_key = `orders/${idOrder}/${idDetail}.jpg`;
+  // BR-15: foto per barang → disimpan di treatment pertama (id_detail terkecil) milik barang itu.
+  const sebarang = row.id_barang
+    ? data.Detail_Order.filter((d) => d.id_order === idOrder && d.id_barang === row.id_barang).sort(byIdDetail)
+    : [row];
+  const target = sebarang[0];
+  const foto_key = `orders/${idOrder}/${target.id_detail}.jpg`;
   await env.FOTO.put(foto_key, bytes, { httpMetadata: { contentType: type } });
-  await batchUpdate(env, [{ sheet: 'Detail_Order', row: row._row, values: { foto_key } }]);
-  return json({ foto_key });
+  await batchUpdate(env, [{ sheet: 'Detail_Order', row: target._row, values: { foto_key } }]);
+  return json({ foto_key, id_detail: target.id_detail });
 }
 
 async function getFoto({ env, params }) {

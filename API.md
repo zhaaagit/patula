@@ -223,6 +223,7 @@ Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (
       "nama_layanan": "Fast Clean White",
       "id_teknisi": "USR-02",
       "nama_teknisi": "Dimas",
+      "id_barang": "PTL-261119-003-B1",
       "jenis_barang": "Sneakers putih",
       "harga": 25000,
       "fee_teknisi": 7500,
@@ -235,7 +236,8 @@ Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (
       "nama_layanan": "Unyellowing",
       "id_teknisi": null,
       "nama_teknisi": null,
-      "jenis_barang": "Sneakers putih (sol)",
+      "id_barang": "PTL-261119-003-B1",
+      "jenis_barang": "Sneakers putih",
       "harga": 40000,
       "fee_teknisi": 12000,
       "foto_key": ""
@@ -245,7 +247,7 @@ Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (
 ```
 **Visibilitas fee (BR-11):** untuk **staf**, `fee_teknisi` pada item hanya ada jika `id_teknisi` item = pengguna login; pada item lain (termasuk yang belum punya teknisi) kuncinya **tidak dikirim**. Owner menerima semua. Aturan sama berlaku untuk balasan `PATCH` dan `201` dari `POST`. UI jangan bergantung pada `fee_teknisi` untuk item orang lain.
 
-Foto ditampilkan dengan `<img src={fotoUrl(item.foto_key)}>` (null jika `foto_key` kosong). Error: `404`.
+Foto ditampilkan dengan `<img src={fotoUrl(item.foto_key)}>` (null jika `foto_key` kosong). **Foto milik barang (BR-15):** hanya treatment pertama tiap `id_barang` yang punya `foto_key`; baris lain kosong. UI mengelompokkan item per `id_barang` dan mengambil foto dari baris yang terisi. Baris lama tanpa `id_barang` dibaca sebagai barang tersendiri (`id_barang` = `id_detail`).
 
 ### POST `/api/orders` · semua
 Request (contoh PRD §11):
@@ -253,8 +255,8 @@ Request (contoh PRD §11):
 {
   "id_pelanggan": "PLG-0042",
   "items": [
-    { "id_layanan": "LAY-002", "jenis_barang": "Sneakers putih", "id_teknisi": "USR-02" },
-    { "id_layanan": "LAY-012", "jenis_barang": "Sneakers putih (sol)", "id_teknisi": null }
+    { "id_layanan": "LAY-002", "jenis_barang": "Sneakers putih", "id_teknisi": "USR-02", "barang_ke": 1 },
+    { "id_layanan": "LAY-012", "jenis_barang": "Sneakers putih", "id_teknisi": null, "barang_ke": 1 }
   ],
   "jenis_antar": "antar_berbayar",
   "ongkir": 10000,
@@ -272,6 +274,8 @@ Aturan (PRD §6.1, divalidasi di backend):
 
 Harga dan fee **tidak dikirim** dari browser; backend menyalinnya dari sheet Layanan. `id_teknisi` per item boleh `null`.
 
+**Barang & treatment (BR-15):** satu item = satu treatment. `barang_ke` (opsional, integer ≥ 1) mengelompokkan treatment yang dikerjakan pada barang yang sama; backend menomori ulang 1..N menurut kemunculan dan mengisi `id_barang` (`{id_order}-B{N}`). `jenis_barang` harus sama dalam satu `barang_ke`, kalau tidak `400`. Item tanpa `barang_ke` = barang tersendiri.
+
 Balasan `201`:
 ```json
 {
@@ -281,8 +285,8 @@ Balasan `201`:
   "ongkir": 10000,
   "total": 75000,
   "items": [
-    { "id_detail": "PTL-261119-003-01", "harga": 25000, "fee_teknisi": 7500 },
-    { "id_detail": "PTL-261119-003-02", "harga": 40000, "fee_teknisi": 12000 }
+    { "id_detail": "PTL-261119-003-01", "id_barang": "PTL-261119-003-B1", "harga": 25000, "fee_teknisi": 7500 },
+    { "id_detail": "PTL-261119-003-02", "id_barang": "PTL-261119-003-B1", "harga": 40000, "fee_teknisi": 12000 }
   ],
   "wa_url": "https://wa.me/6281211110001?text=%2ANOTA%20PATULA.CO%2A%0ANo.%20Nota%20%3A%20PTL-261119-003..."
 }
@@ -331,12 +335,13 @@ Format teks: PRD Lampiran B. Buka `wa_url` di tab baru (`window.open(wa_url, '_b
 ## 5. Foto
 
 ### POST `/api/upload?order=&detail=` · semua
-Body `multipart/form-data`, field `file` (gambar hasil kompres di browser: sisi terpanjang ≤ 1280 px, JPEG ±0,8). Ditolak `400` jika bukan JPG/PNG/WEBP, > 1 MB, atau `detail` bukan milik `order`. Isi file dicek dari byte awalnya (bukan hanya `Content-Type`). Staf tidak bisa mengunggah ke order berstatus Selesai (`403`); owner bisa. Mengunggah ulang menimpa foto lama.
+Body `multipart/form-data`, field `file` (gambar hasil kompres di browser: sisi terpanjang ≤ 1280 px, JPEG ±0,8). `detail` boleh id treatment mana pun milik barang itu; foto selalu disimpan di treatment pertama barang tersebut. Ditolak `400` jika bukan JPG/PNG/WEBP, > 1 MB, atau `detail` bukan milik `order`. Isi file dicek dari byte awalnya (bukan hanya `Content-Type`). Staf tidak bisa mengunggah ke order berstatus Selesai (`403`); owner bisa. Mengunggah ulang menimpa foto lama.
 
 Balasan `200`:
 ```json
-{ "foto_key": "orders/PTL-261119-003/PTL-261119-003-01.jpg" }
+{ "foto_key": "orders/PTL-261119-003/PTL-261119-003-01.jpg", "id_detail": "PTL-261119-003-01" }
 ```
+`id_detail` = baris yang menyimpan `foto_key` (treatment pertama barang).
 
 ### GET `/api/foto/:key` · semua
 Contoh: `GET /api/foto/orders/PTL-261119-003/PTL-261119-003-01.jpg`. Balasan biner gambar dengan `Content-Type` sesuai dan `Cache-Control: private`. Error: `401` tanpa login, `404` tidak ada. Bucket R2 tidak publik.

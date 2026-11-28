@@ -83,12 +83,20 @@ export default function OrderDetail() {
     });
   };
 
-  const gantiFoto = (it, file) =>
+  // BR-15: treatment dikelompokkan per barang; foto milik barang (tersimpan di treatment pertamanya).
+  const kelompok = [];
+  for (const it of order.items) {
+    let g = kelompok.find((x) => x.id_barang === it.id_barang);
+    if (!g) kelompok.push((g = { id_barang: it.id_barang, jenis_barang: it.jenis_barang, items: [] }));
+    g.items.push(it);
+  }
+
+  const gantiFoto = (g, file) =>
     file &&
-    jalankan(`foto-${it.id_detail}`, async () => {
-      const r = await kompresDanUnggah(order.id_order, it.id_detail, file);
-      setOrder((o) => ({ ...o, items: o.items.map((x) => (x.id_detail === it.id_detail ? { ...x, foto_key: r.foto_key } : x)) }));
-      setFotoVer((v) => ({ ...v, [it.id_detail]: Date.now() }));
+    jalankan(`foto-${g.id_barang}`, async () => {
+      const r = await kompresDanUnggah(order.id_order, g.items[0].id_detail, file);
+      setOrder((o) => ({ ...o, items: o.items.map((x) => (x.id_detail === r.id_detail ? { ...x, foto_key: r.foto_key } : x)) }));
+      setFotoVer((v) => ({ ...v, [g.id_barang]: Date.now() }));
       toast.sukses('Foto tersimpan');
     });
 
@@ -109,47 +117,22 @@ export default function OrderDetail() {
         </p>
       </Card>
 
-      {order.items.map((it, i) => (
-        <Card key={it.id_detail} title={`${i + 1}. ${it.nama_layanan}`}>
-          <p className="text-sm text-slate-700">{it.jenis_barang}</p>
-          <p className="text-sm font-semibold">{formatRupiah(it.harga)}</p>
-          {it.fee_teknisi !== undefined && (
-            <p className="text-xs text-slate-500">Fee teknisi: {formatRupiah(it.fee_teknisi)}</p>
-          )}
-          {it.foto_key && (
-            <img
-              src={`${fotoUrl(it.foto_key)}${fotoVer[it.id_detail] ? `?v=${fotoVer[it.id_detail]}` : ''}`}
-              alt={`Foto ${it.jenis_barang}`}
-              className="mt-2 max-h-64 rounded-lg object-cover"
-              loading="lazy"
-            />
-          )}
-          <div className="mt-3 space-y-2">
-            {bisaUbah ? (
-              <div className="flex items-end gap-2">
-                <Select
-                  className="flex-1"
-                  label="Teknisi"
-                  value={it.id_teknisi ?? ''}
-                  disabled={sibuk === it.id_detail}
-                  onChange={(e) => isiTeknisi(it, e.target.value)}
-                >
-                  <option value="">— Belum ditentukan —</option>
-                  {staff.map((u) => (
-                    <option key={u.id_pengguna} value={u.id_pengguna}>
-                      {u.nama}
-                    </option>
-                  ))}
-                </Select>
-                {sibuk === it.id_detail && <Spinner className="mb-3 h-5 w-5 text-blue-600" />}
-              </div>
-            ) : (
-              <p className="text-sm">Teknisi: {it.nama_teknisi ?? '—'}</p>
+      {kelompok.map((g, gi) => {
+        const fotoKey = g.items.find((x) => x.foto_key)?.foto_key;
+        return (
+          <Card key={g.id_barang} title={`${gi + 1}. ${g.jenis_barang || 'Barang'}`}>
+            {fotoKey && (
+              <img
+                src={`${fotoUrl(fotoKey)}${fotoVer[g.id_barang] ? `?v=${fotoVer[g.id_barang]}` : ''}`}
+                alt={`Foto ${g.jenis_barang}`}
+                className="max-h-64 rounded-lg object-cover"
+                loading="lazy"
+              />
             )}
             {bisaUbah && (
-              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50">
-                {sibuk === `foto-${it.id_detail}` && <Spinner className="h-4 w-4" />}
-                {it.foto_key ? 'Ganti foto' : 'Tambah foto'}
+              <label className="mt-2 inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-sm font-semibold text-slate-800 hover:bg-slate-50">
+                {sibuk === `foto-${g.id_barang}` && <Spinner className="h-4 w-4" />}
+                {fotoKey ? 'Ganti foto' : 'Tambah foto'}
                 <input
                   type="file"
                   accept="image/*"
@@ -157,15 +140,51 @@ export default function OrderDetail() {
                   className="sr-only"
                   disabled={!!sibuk}
                   onChange={(e) => {
-                    gantiFoto(it, e.target.files?.[0]);
+                    gantiFoto(g, e.target.files?.[0]);
                     e.target.value = '';
                   }}
                 />
               </label>
             )}
-          </div>
-        </Card>
-      ))}
+            <div className="mt-3 space-y-3">
+              {g.items.map((it) => (
+                <div key={it.id_detail} className="rounded-lg border border-slate-200 p-3">
+                  <div className="flex justify-between gap-2">
+                    <p className="text-sm font-medium text-slate-800">{it.nama_layanan}</p>
+                    <p className="text-sm font-semibold">{formatRupiah(it.harga)}</p>
+                  </div>
+                  {it.fee_teknisi !== undefined && (
+                    <p className="text-xs text-slate-500">Fee teknisi: {formatRupiah(it.fee_teknisi)}</p>
+                  )}
+                  <div className="mt-2">
+                    {bisaUbah ? (
+                      <div className="flex items-end gap-2">
+                        <Select
+                          className="flex-1"
+                          label="Teknisi"
+                          value={it.id_teknisi ?? ''}
+                          disabled={sibuk === it.id_detail}
+                          onChange={(e) => isiTeknisi(it, e.target.value)}
+                        >
+                          <option value="">— Belum ditentukan —</option>
+                          {staff.map((u) => (
+                            <option key={u.id_pengguna} value={u.id_pengguna}>
+                              {u.nama}
+                            </option>
+                          ))}
+                        </Select>
+                        {sibuk === it.id_detail && <Spinner className="mb-3 h-5 w-5 text-blue-600" />}
+                      </div>
+                    ) : (
+                      <p className="text-sm">Teknisi: {it.nama_teknisi ?? '—'}</p>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Card>
+        );
+      })}
 
       <Card title="Pembayaran">
         <div className="space-y-1 text-sm">

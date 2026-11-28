@@ -6,11 +6,12 @@ import { formatRupiah, LABEL_JENIS_ANTAR } from '../lib/format.js';
 import { AREA_GRATIS_KETERANGAN } from '../../server/rules.js';
 import { Button, Card, Input, Select, Spinner, useToast } from '../components/ui/index.js';
 import CustomerPicker from '../components/order/CustomerPicker.jsx';
-import ItemCard from '../components/order/ItemCard.jsx';
+import BarangCard from '../components/order/BarangCard.jsx';
 import { kompresDanUnggah } from '../components/order/photo.js';
 
 let seq = 0;
-const itemKosong = () => ({ key: ++seq, id_layanan: '', jenis_barang: '', id_teknisi: '', file: null });
+const treatmentKosong = () => ({ key: ++seq, id_layanan: '', id_teknisi: '' });
+const barangKosong = () => ({ key: ++seq, jenis_barang: '', file: null, treatments: [treatmentKosong()] });
 
 export default function OrderNew() {
   const { user } = useAuth();
@@ -19,7 +20,7 @@ export default function OrderNew() {
   const [staff, setStaff] = useState([]);
   const [siap, setSiap] = useState(false);
   const [pelanggan, setPelanggan] = useState(null);
-  const [items, setItems] = useState([itemKosong()]);
+  const [barangList, setBarangList] = useState([barangKosong()]);
   const [jenis, setJenis] = useState('ambil_sendiri');
   const [ongkir, setOngkir] = useState('');
   const [pengantar, setPengantar] = useState(user.id_pengguna);
@@ -41,17 +42,31 @@ export default function OrderNew() {
 
   const antar = jenis !== 'ambil_sendiri';
   const berbayar = jenis === 'antar_berbayar';
+  // Daftar datar untuk API: satu baris per treatment, dikelompokkan lewat barang_ke (BR-15).
+  const items = barangList.flatMap((b, bi) =>
+    b.treatments.map((t) => ({ ...t, jenis_barang: b.jenis_barang, barang_ke: bi + 1, barang: b })),
+  );
   const subtotal = items.reduce((n, it) => n + (services.find((s) => s.id_layanan === it.id_layanan)?.harga ?? 0), 0);
   const ongkirNum = berbayar ? Number(ongkir) || 0 : 0;
   const total = subtotal + ongkirNum;
 
-  const ubahItem = (key, patch) => setItems((l) => l.map((it) => (it.key === key ? { ...it, ...patch } : it)));
+  const ubahBarang = (key, patch) => setBarangList((l) => l.map((b) => (b.key === key ? { ...b, ...patch } : b)));
+  const ubahTreatment = (keyBarang, keyT, patch) =>
+    setBarangList((l) =>
+      l.map((b) => (b.key === keyBarang ? { ...b, treatments: b.treatments.map((t) => (t.key === keyT ? { ...t, ...patch } : t)) } : b)),
+    );
+  const tambahTreatment = (keyBarang) =>
+    setBarangList((l) => l.map((b) => (b.key === keyBarang ? { ...b, treatments: [...b.treatments, treatmentKosong()] } : b)));
+  const hapusTreatment = (keyBarang, keyT) =>
+    setBarangList((l) => l.map((b) => (b.key === keyBarang ? { ...b, treatments: b.treatments.filter((t) => t.key !== keyT) } : b)));
 
   const validasi = () => {
     if (!pelanggan) return 'Pilih atau tambah pelanggan dulu';
-    for (const [i, it] of items.entries()) {
-      if (!it.id_layanan) return `Item ${i + 1}: pilih layanan`;
-      if (!it.jenis_barang.trim()) return `Item ${i + 1}: isi jenis barang`;
+    for (const [bi, b] of barangList.entries()) {
+      if (!b.jenis_barang.trim()) return `Barang ${bi + 1}: isi jenis barang`;
+      for (const [ti, t] of b.treatments.entries()) {
+        if (!t.id_layanan) return `Barang ${bi + 1}, treatment ${ti + 1}: pilih layanan`;
+      }
     }
     if (antar && !pengantar) return 'Pilih pengantar';
     if (berbayar && !(Number.isInteger(Number(ongkir)) && Number(ongkir) > 0)) return 'Ongkir harus berupa angka lebih dari 0';
@@ -72,6 +87,7 @@ export default function OrderNew() {
           id_layanan: it.id_layanan,
           jenis_barang: it.jenis_barang.trim(),
           id_teknisi: it.id_teknisi || null,
+          barang_ke: it.barang_ke,
         })),
         jenis_antar: jenis,
         ongkir: ongkirNum,
@@ -79,13 +95,15 @@ export default function OrderNew() {
         metode_bayar: bayar,
       });
       // Foto tidak memblokir order: kegagalan dicatat lalu bisa diulang.
+      // Foto per barang: diunggah lewat treatment pertama barang itu.
       const fotoGagal = [];
-      for (const [i, it] of items.entries()) {
-        if (!it.file) continue;
+      for (const [bi, b] of barangList.entries()) {
+        if (!b.file) continue;
+        const i = items.findIndex((it) => it.barang_ke === bi + 1);
         try {
-          await kompresDanUnggah(r.id_order, r.items[i].id_detail, it.file);
+          await kompresDanUnggah(r.id_order, r.items[i].id_detail, b.file);
         } catch (e) {
-          fotoGagal.push({ idx: i, id_detail: r.items[i].id_detail, file: it.file, pesan: e.message });
+          fotoGagal.push({ idx: bi, id_detail: r.items[i].id_detail, file: b.file, pesan: e.message });
         }
       }
       setHasil({ ...r, fotoGagal });
@@ -174,20 +192,23 @@ export default function OrderNew() {
       <h1 className="text-xl font-bold text-slate-900">Order Baru</h1>
       <CustomerPicker value={pelanggan} onChange={setPelanggan} />
 
-      {items.map((it, i) => (
-        <ItemCard
-          key={it.key}
+      {barangList.map((b, i) => (
+        <BarangCard
+          key={b.key}
           nomor={i + 1}
-          item={it}
+          barang={b}
           services={services}
           staff={staff}
-          canRemove={items.length > 1}
-          onChange={(p) => ubahItem(it.key, p)}
-          onRemove={() => setItems((l) => l.filter((x) => x.key !== it.key))}
+          canRemove={barangList.length > 1}
+          onChange={(p) => ubahBarang(b.key, p)}
+          onChangeTreatment={(kt, p) => ubahTreatment(b.key, kt, p)}
+          onAddTreatment={() => tambahTreatment(b.key)}
+          onRemoveTreatment={(kt) => hapusTreatment(b.key, kt)}
+          onRemove={() => setBarangList((l) => l.filter((x) => x.key !== b.key))}
         />
       ))}
-      <Button variant="secondary" block onClick={() => setItems((l) => [...l, itemKosong()])}>
-        + Tambah item
+      <Button variant="secondary" block onClick={() => setBarangList((l) => [...l, barangKosong()])}>
+        + Tambah barang
       </Button>
 
       <Card title="Antar-jemput">

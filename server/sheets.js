@@ -16,6 +16,7 @@ export const SCHEMA = {
   ],
   Detail_Order: [
     'id_detail', 'id_order', 'id_layanan', 'id_teknisi', 'jenis_barang', 'harga', 'fee_teknisi', 'foto_key',
+    'id_barang',
   ],
   Fee_Staf: ['id_fee', 'id_order', 'id_pengguna', 'jenis', 'nominal', 'tanggal'],
   Pengeluaran: [

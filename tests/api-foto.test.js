@@ -77,9 +77,20 @@ beforeEach(() => {
 describe('POST /api/upload', () => {
   it('menyimpan ke R2 dengan kunci orders/{order}/{detail}.jpg dan mengisi foto_key', async () => {
     const r = await upload(`order=${ID}&detail=${ID}-01`, form(JPEG));
-    expect(r).toEqual({ status: 200, body: { foto_key: `orders/${ID}/${ID}-01.jpg` } });
+    expect(r).toEqual({ status: 200, body: { foto_key: `orders/${ID}/${ID}-01.jpg`, id_detail: `${ID}-01` } });
     expect(bucket.get(`orders/${ID}/${ID}-01.jpg`).o.httpMetadata.contentType).toBe('image/jpeg');
     expect(store.Detail_Order[0].foto_key).toBe(`orders/${ID}/${ID}-01.jpg`);
+  });
+
+  it('BR-15: foto per barang disimpan di treatment pertama barang itu', async () => {
+    store.Detail_Order = [
+      { id_detail: `${ID}-01`, id_order: ID, id_barang: `${ID}-B1`, foto_key: '' },
+      { id_detail: `${ID}-02`, id_order: ID, id_barang: `${ID}-B1`, foto_key: '' },
+      { id_detail: `${ID}-03`, id_order: ID, id_barang: `${ID}-B2`, foto_key: '' },
+    ];
+    const r = await upload(`order=${ID}&detail=${ID}-02`, form(JPEG)); // diunggah lewat treatment ke-2
+    expect(r).toEqual({ status: 200, body: { foto_key: `orders/${ID}/${ID}-01.jpg`, id_detail: `${ID}-01` } });
+    expect(store.Detail_Order.map((d) => d.foto_key)).toEqual([`orders/${ID}/${ID}-01.jpg`, '', '']);
   });
 
   it('tanpa login → 401', async () => {

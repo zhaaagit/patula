@@ -157,8 +157,11 @@ export function toLayananMap(rows) {
 
 /**
  * Hitung order dari data Layanan di sheet (BR-04: harga & fee disalin, bukan dari browser).
- * items: [{ id_layanan, jenis_barang, id_teknisi }]
- * → { items: [{ id_layanan, jenis_barang, id_teknisi, harga, fee_teknisi }], subtotal, jenis_antar, ongkir, id_pengantar, total }
+ * items: [{ id_layanan, jenis_barang, id_teknisi, barang_ke? }]
+ *   `barang_ke` (bilangan bulat ≥ 1, opsional) mengelompokkan beberapa treatment ke satu barang (BR-15).
+ *   Item tanpa `barang_ke` dianggap barang tersendiri.
+ * → { items: [{ id_layanan, jenis_barang, id_teknisi, harga, fee_teknisi, barang_ke }], subtotal, jenis_antar, ongkir, id_pengantar, total }
+ *   `barang_ke` pada hasil dinomori ulang 1..N menurut urutan kemunculan.
  * Melempar RuleError jika tidak valid.
  */
 export function calcOrder(items, layananMap, delivery = {}) {
@@ -166,6 +169,8 @@ export function calcOrder(items, layananMap, delivery = {}) {
   const err = validateDelivery(delivery);
   if (err) throw new RuleError(err);
 
+  const nomorBarang = new Map(); // kunci barang_ke dari klien → nomor barang 1..N
+  const jenisBarang = new Map(); // nomor barang → jenis_barang (harus sama dalam satu barang)
   const hasil = items.map((it, i) => {
     const l = getLayanan(layananMap, it?.id_layanan);
     if (!l) throw new RuleError(`Item ${i + 1}: layanan tidak ditemukan`);
@@ -174,13 +179,19 @@ export function calcOrder(items, layananMap, delivery = {}) {
     const fee = Number(l.fee_teknisi);
     if (!isRupiah(harga) || !isRupiah(fee)) throw new RuleError(`Item ${i + 1}: data harga layanan tidak valid`);
     const teknisi = typeof it.id_teknisi === 'string' && it.id_teknisi.trim() !== '' ? it.id_teknisi.trim() : null;
-    return {
-      id_layanan: l.id_layanan,
-      jenis_barang: String(it.jenis_barang ?? '').trim(),
-      id_teknisi: teknisi,
-      harga,
-      fee_teknisi: fee,
-    };
+    const ke = it.barang_ke;
+    if (ke !== undefined && ke !== null && !(Number.isInteger(ke) && ke >= 1)) {
+      throw new RuleError(`Item ${i + 1}: barang_ke harus bilangan bulat ≥ 1`);
+    }
+    const kunci = ke === undefined || ke === null ? `#${i}` : ke;
+    if (!nomorBarang.has(kunci)) nomorBarang.set(kunci, nomorBarang.size + 1);
+    const barang_ke = nomorBarang.get(kunci);
+    const jenis_barang = String(it.jenis_barang ?? '').trim();
+    if (jenisBarang.has(barang_ke) && jenisBarang.get(barang_ke) !== jenis_barang) {
+      throw new RuleError(`Item ${i + 1}: jenis barang harus sama dengan treatment lain pada barang yang sama`);
+    }
+    jenisBarang.set(barang_ke, jenis_barang);
+    return { id_layanan: l.id_layanan, jenis_barang, id_teknisi: teknisi, harga, fee_teknisi: fee, barang_ke };
   });
 
   const subtotal = hasil.reduce((s, it) => s + it.harga, 0);
@@ -255,6 +266,11 @@ export function nextId(prefix, existingIds, tanggal) {
 /** Detail_Order: '{id_order}-NN' (urutan mulai 1). */
 export function detailId(id_order, urutan) {
   return `${id_order}-${pad(urutan)}`;
+}
+
+/** Detail_Order.id_barang: '{id_order}-B{N}' (N = nomor barang dalam order, mulai 1). BR-15. */
+export function barangId(id_order, urutan) {
+  return `${id_order}-B${urutan}`;
 }
 
 /** Fee_Staf: 'FEE-{id_order}-NN' (urutan mulai 1). */

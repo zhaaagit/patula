@@ -12,6 +12,7 @@ import {
   rupiah,
   validateDelivery,
   calcOrder,
+  barangId,
   buildFeeRows,
   calcSummary,
   nextId,
@@ -147,6 +148,31 @@ describe('calcOrder', () => {
     expect(() => calcOrder([{ id_layanan: 'LAY-777' }], MAP, { jenis_antar: 'ambil_sendiri' })).toThrow(/tidak ditemukan/);
     expect(() => calcOrder([{ id_layanan: 'LAY-099' }], MAP, { jenis_antar: 'ambil_sendiri' })).toThrow(/tidak aktif/);
     expect(() => calcOrder(CONTOH_ITEMS, MAP, { jenis_antar: 'antar_gratis', ongkir: 5000, id_pengantar: 'USR-02' })).toThrow(RuleError);
+  });
+  it('BR-15: barang_ke mengelompokkan treatment, dinomori ulang 1..N menurut kemunculan', () => {
+    const r = calcOrder(
+      [
+        { id_layanan: 'LAY-001', jenis_barang: 'Sneakers putih', id_teknisi: 'USR-02', barang_ke: 5 },
+        { id_layanan: 'LAY-002', jenis_barang: 'Sepatu hitam', barang_ke: 9 },
+        { id_layanan: 'LAY-002', jenis_barang: 'Sneakers putih', id_teknisi: 'USR-03', barang_ke: 5 },
+        { id_layanan: 'LAY-001', jenis_barang: 'Topi' }, // tanpa barang_ke = barang tersendiri
+      ],
+      MAP,
+      { jenis_antar: 'ambil_sendiri' },
+    );
+    expect(r.items.map((i) => i.barang_ke)).toEqual([1, 2, 1, 3]);
+  });
+  it('BR-15: jenis_barang berbeda dalam satu barang ditolak; barang_ke tidak valid ditolak', () => {
+    const antar = { jenis_antar: 'ambil_sendiri' };
+    expect(() =>
+      calcOrder([{ id_layanan: 'LAY-001', jenis_barang: 'A', barang_ke: 1 }, { id_layanan: 'LAY-001', jenis_barang: 'B', barang_ke: 1 }], MAP, antar),
+    ).toThrow(/jenis barang harus sama/);
+    for (const ke of [0, -1, 1.5, '1']) {
+      expect(() => calcOrder([{ id_layanan: 'LAY-001', barang_ke: ke }], MAP, antar)).toThrow(/barang_ke/);
+    }
+  });
+  it('barangId: {id_order}-B{N}', () => {
+    expect(barangId('PTL-261119-003', 2)).toBe('PTL-261119-003-B2');
   });
   it('menerima layananMap berupa objek biasa', () => {
     const obj = Object.fromEntries(LAYANAN.map((l) => [l.id_layanan, l]));
