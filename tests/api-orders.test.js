@@ -236,6 +236,7 @@ describe('GET /api/orders & /api/orders/:id & nota', () => {
     expect(r.body.orders.map((o) => o.id_order)).toEqual([id2, id1]);
     expect(r.body.orders[1]).toMatchObject({
       jumlah_item: 2,
+      jumlah_sudah: 0,
       ringkasan_item: 'Fast Clean White, Unyellowing',
       nama_pengantar: 'Sari',
       pelanggan: { nama: 'Budi', no_hp: '6281211110001' },
@@ -243,7 +244,10 @@ describe('GET /api/orders & /api/orders/:id & nota', () => {
   });
 
   it('filter status, q (nota/nama/HP), pengantar=me, tanggal', async () => {
-    await call('PATCH', `orders/${id2}`, { body: { status: 'Selesai', items: [{ id_detail: `${id2}-01`, id_teknisi: 'USR-02' }] } });
+    await call('PATCH', `orders/${id2}`, {
+      as: 'owner',
+      body: { status: 'Selesai', items: [{ id_detail: `${id2}-01`, id_teknisi: 'USR-02', status_kerja: 'Sudah' }] },
+    });
     const ids = async (qs, as) => (await call('GET', `orders?${qs}`, { as })).body.orders.map((o) => o.id_order);
     expect(await ids('status=Selesai')).toEqual([id2]);
     expect(await ids('status=Proses')).toEqual([id1]);
@@ -262,7 +266,7 @@ describe('GET /api/orders & /api/orders/:id & nota', () => {
     const r = await call('GET', `orders/${id1}`);
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ nama_penginput: 'Dimas', nama_pengantar: 'Sari', pelanggan: { alamat: 'Jl. Taman Siswa' } });
-    expect(r.body.items[0]).toMatchObject({ nama_layanan: 'Fast Clean White', nama_teknisi: 'Dimas', foto_key: '' });
+    expect(r.body.items[0]).toMatchObject({ nama_layanan: 'Fast Clean White', nama_teknisi: 'Dimas', foto_key: '', status_kerja: 'Belum' });
     expect(r.body.items[1]).toMatchObject({ id_teknisi: null, nama_teknisi: null });
     expect((await call('GET', 'orders/PTL-000000-999')).status).toBe(404);
   });
@@ -320,18 +324,94 @@ describe('PATCH /api/orders/:id', () => {
     expect(await bad({ id_pengantar: 'USR-03' })).toBe(400);
   });
 
+  // Owner menandai semua treatment sudah dikerjakan (setelah teknisi item 2 diisi).
+  const siapQa = () =>
+    call('PATCH', `orders/${id}`, {
+      as: 'owner',
+      body: {
+        items: [
+          { id_detail: `${id}-01`, status_kerja: 'Sudah' },
+          { id_detail: `${id}-02`, id_teknisi: 'USR-02', status_kerja: 'Sudah' },
+        ],
+      },
+    });
+
   it('Selesai ditolak bila ada item tanpa teknisi; tidak ada yang ditulis', async () => {
-    const r = await call('PATCH', `orders/${id}`, { body: { status: 'Selesai' } });
+    const r = await call('PATCH', `orders/${id}`, { as: 'owner', body: { status: 'Selesai' } });
     expect(r.status).toBe(400);
     expect(r.body.error).toMatch(/teknisi/);
     expect(store.Order[0].status).toBe('Proses');
     expect(store.Fee_Staf).toHaveLength(0);
   });
 
-  it('Selesai (digabung items): tanggal_selesai + baris Fee_Staf per teknisi + ongkir pengantar', async () => {
-    const r = await call('PATCH', `orders/${id}`, {
-      body: { status: 'Selesai', items: [{ id_detail: `${id}-02`, id_teknisi: 'USR-02' }] },
+  describe('BR-16: status pengerjaan per treatment', () => {
+    it('order baru: semua treatment Belum', () => {
+      expect(store.Detail_Order.map((d) => d.status_kerja)).toEqual(['Belum', 'Belum']);
     });
+
+    it('teknisi menandai treatment miliknya Sudah lalu membatalkannya (1 tulis)', async () => {
+      const r = await call('PATCH', `orders/${id}`, { body: { items: [{ id_detail: `${id}-01`, status_kerja: 'Sudah' }] } });
+      expect(r.status).toBe(200);
+      expect(r.body.items[0].status_kerja).toBe('Sudah');
+      expect(r.body.status).toBe('Proses');
+      expect(store.Detail_Order[0].status_kerja).toBe('Sudah');
+      expect(calls.batchWrite).toHaveLength(1);
+      await call('PATCH', `orders/${id}`, { body: { items: [{ id_detail: `${id}-01`, status_kerja: 'Belum' }] } });
+      expect(store.Detail_Order[0].status_kerja).toBe('Belum');
+    });
+
+    it('staf lain tidak bisa menandai treatment milik orang lain (403); tanpa teknisi → 400; nilai salah → 400', async () => {
+      const r = await call('PATCH', `orders/${id}`, { as: 'staf2', body: { items: [{ id_detail: `${id}-01`, status_kerja: 'Sudah' }] } });
+      expect(r.status).toBe(403);
+      expect(store.Detail_Order[0].status_kerja).toBe('Belum');
+      expect((await call('PATCH', `orders/${id}`, { as: 'owner', body: { items: [{ id_detail: `${id}-02`, status_kerja: 'Sudah' }] } })).status).toBe(400);
+      expect((await call('PATCH', `orders/${id}`, { body: { items: [{ id_detail: `${id}-01`, status_kerja: 'Selesai' }] } })).status).toBe(400);
+      expect((await call('PATCH', `orders/${id}`, { body: { items: [{ id_detail: `${id}-01` }] } })).status).toBe(400);
+    });
+
+    it('owner bisa menandai atau mengembalikan (kerjakan ulang) treatment siapa pun', async () => {
+      await call('PATCH', `orders/${id}`, { body: { items: [{ id_detail: `${id}-01`, status_kerja: 'Sudah' }] } });
+      const r = await call('PATCH', `orders/${id}`, { as: 'owner', body: { items: [{ id_detail: `${id}-01`, status_kerja: 'Belum' }] } });
+      expect(r.status).toBe(200);
+      expect(store.Detail_Order[0].status_kerja).toBe('Belum');
+    });
+
+    it('ganti teknisi mengembalikan status ke Belum; teknisi sama tidak mengubah status', async () => {
+      await call('PATCH', `orders/${id}`, { body: { items: [{ id_detail: `${id}-01`, status_kerja: 'Sudah' }] } });
+      await call('PATCH', `orders/${id}`, { body: { items: [{ id_detail: `${id}-01`, id_teknisi: 'USR-02' }] } });
+      expect(store.Detail_Order[0].status_kerja).toBe('Sudah');
+      await call('PATCH', `orders/${id}`, { body: { items: [{ id_detail: `${id}-01`, id_teknisi: 'USR-03' }] } });
+      expect(store.Detail_Order[0]).toMatchObject({ id_teknisi: 'USR-03', status_kerja: 'Belum' });
+    });
+
+    it('sel status_kerja kosong (data lama) dibaca sebagai Belum', async () => {
+      store.Detail_Order[0].status_kerja = '';
+      delete store.Detail_Order[1].status_kerja;
+      const r = await call('GET', `orders/${id}`);
+      expect(r.body.items.map((i) => i.status_kerja)).toEqual(['Belum', 'Belum']);
+    });
+
+    it('staf tidak bisa menyelesaikan order walau semua treatment Sudah (403)', async () => {
+      await siapQa();
+      const r = await call('PATCH', `orders/${id}`, { body: { status: 'Selesai' } });
+      expect(r.status).toBe(403);
+      expect(store.Order[0].status).toBe('Proses');
+      expect(store.Fee_Staf).toHaveLength(0);
+    });
+
+    it('owner: Selesai ditolak bila masih ada treatment Belum (400)', async () => {
+      await call('PATCH', `orders/${id}`, { as: 'owner', body: { items: [{ id_detail: `${id}-02`, id_teknisi: 'USR-02' }] } });
+      const r = await call('PATCH', `orders/${id}`, { as: 'owner', body: { status: 'Selesai' } });
+      expect(r.status).toBe(400);
+      expect(r.body.error).toMatch(/belum ditandai sudah dikerjakan/);
+      expect(store.Order[0].status).toBe('Proses');
+    });
+  });
+
+  it('owner menyelesaikan: tanggal_selesai + baris Fee_Staf per teknisi + ongkir pengantar', async () => {
+    await siapQa();
+    calls.batchWrite = [];
+    const r = await call('PATCH', `orders/${id}`, { as: 'owner', body: { status: 'Selesai' } });
     expect(r.status).toBe(200);
     expect(r.body).toMatchObject({ status: 'Selesai', tanggal_selesai: today });
     expect(calls.batchWrite).toHaveLength(1);
@@ -344,7 +424,8 @@ describe('PATCH /api/orders/:id', () => {
 
   describe('setelah Selesai', () => {
     beforeEach(async () => {
-      await call('PATCH', `orders/${id}`, { body: { status: 'Selesai', items: [{ id_detail: `${id}-02`, id_teknisi: 'USR-02' }] } });
+      await siapQa();
+      await call('PATCH', `orders/${id}`, { as: 'owner', body: { status: 'Selesai' } });
     });
 
     it('staf tidak bisa mengubah atau membatalkan (403)', async () => {
@@ -372,7 +453,10 @@ describe('PATCH /api/orders/:id', () => {
 
     it('batal + ubah teknisi dalam satu request, lalu Selesai ulang menulis fee baru', async () => {
       await call('PATCH', `orders/${id}`, { as: 'owner', body: { status: 'Proses', items: [{ id_detail: `${id}-02`, id_teknisi: 'USR-03' }] } });
-      const r = await call('PATCH', `orders/${id}`, { body: { status: 'Selesai' } });
+      expect(store.Detail_Order[1].status_kerja).toBe('Belum'); // teknisi baru harus mengerjakan ulang
+      expect((await call('PATCH', `orders/${id}`, { as: 'owner', body: { status: 'Selesai' } })).status).toBe(400);
+      await call('PATCH', `orders/${id}`, { as: 'staf2', body: { items: [{ id_detail: `${id}-02`, status_kerja: 'Sudah' }] } });
+      const r = await call('PATCH', `orders/${id}`, { as: 'owner', body: { status: 'Selesai' } });
       expect(r.status).toBe(200);
       expect(store.Fee_Staf.filter((f) => f.jenis === 'fee').map((f) => [f.id_pengguna, f.nominal])).toEqual([
         ['USR-02', 7500],

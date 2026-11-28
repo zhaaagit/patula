@@ -240,6 +240,24 @@ describe('ensureSheets', () => {
     expect(headerWrite.body.data.find((d) => d.range === "'Order'!A1:M1").values[0]).toEqual(SCHEMA.Order);
   });
 
+  it('kolom baru di akhir (status_kerja): hanya header yang kurang ditulis', async () => {
+    const { sheetsCalls } = mockFetch((c) => {
+      if (c.url.includes('fields=sheets')) {
+        return json({ sheets: Object.keys(SCHEMA).map((title, i) => ({ properties: { title, sheetId: i } })) });
+      }
+      if (c.url.includes('values:batchGet')) {
+        return json({
+          valueRanges: Object.keys(SCHEMA).map((n) => ({ values: [n === 'Detail_Order' ? SCHEMA[n].slice(0, -1) : SCHEMA[n]] })),
+        });
+      }
+      return json({});
+    });
+    const res = await ensureSheets(env);
+    expect(res.headersWritten).toEqual(['Detail_Order']);
+    const headerWrite = sheetsCalls().find((c) => c.url.endsWith('/values:batchUpdate'));
+    expect(headerWrite.body.data).toEqual([{ range: "'Detail_Order'!J1:J1", majorDimension: 'ROWS', values: [['status_kerja']] }]);
+  });
+
   it('header berbeda → error, tidak ditimpa', async () => {
     mockFetch((c) => {
       if (c.url.includes('fields=sheets')) {

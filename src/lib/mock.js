@@ -132,6 +132,8 @@ for (const [ago, idPlg, items, jenis_antar, ongkir, id_pengantar, metode_bayar, 
       id_order, id_layanan, id_teknisi, jenis_barang,
       harga: l.harga, fee_teknisi: l.fee_teknisi, foto_key: '',
       id_barang: `${id_order}-B${nomorBarang.get(kunci)}`,
+      // BR-16: order Selesai = semua Sudah; order Proses: yang sudah punya teknisi dianggap Sudah (contoh antre QA)
+      status_kerja: doneAgo !== null || (id_teknisi && i === 0) ? 'Sudah' : 'Belum',
     });
   });
   const order = {
@@ -291,6 +293,7 @@ function orderSummary(o) {
     nama_pengantar: namaUser(o.id_pengantar),
     pelanggan: pelangganRingkas(o.id_pelanggan),
     jumlah_item: items.length,
+    jumlah_sudah: items.filter((d) => d.status_kerja === 'Sudah').length,
     ringkasan_item: items.map((d) => layananById(d.id_layanan)?.nama_layanan).join(', '),
   };
 }
@@ -372,7 +375,7 @@ export async function createOrder(data) {
       id_detail: `${id_order}-${String(i + 1).padStart(2, '0')}`,
       id_order, id_layanan: l.id_layanan, id_teknisi: it.id_teknisi || null,
       jenis_barang: String(it.jenis_barang ?? '').trim(),
-      harga: l.harga, fee_teknisi: l.fee_teknisi, foto_key: '',
+      harga: l.harga, fee_teknisi: l.fee_teknisi, foto_key: '', status_kerja: 'Belum',
     };
   });
   const subtotal = rows.reduce((s, r) => s + r.harga, 0);
@@ -406,13 +409,24 @@ export async function updateOrder(id, data) {
     return orderDetail(o);
   }
   if (o.status === 'Selesai' && !isOwner) fail(403, 'Order Selesai hanya bisa diubah owner');
+  if (data.status === 'Selesai' && !isOwner) fail(403, 'Hanya owner yang bisa menyelesaikan order (setelah QA)');
 
   if (Array.isArray(data.items)) {
     for (const it of data.items) {
       const d = db.detail.find((x) => x.id_detail === it.id_detail && x.id_order === o.id_order);
       if (!d) fail(400, `Item ${it.id_detail} tidak ada di order ini`);
-      if (it.id_teknisi && !userById(it.id_teknisi)) fail(400, 'Teknisi tidak valid');
-      d.id_teknisi = it.id_teknisi || null;
+      if (it.id_teknisi === undefined && it.status_kerja === undefined) fail(400, 'Item harus berisi id_teknisi atau status_kerja');
+      if (it.id_teknisi !== undefined) {
+        if (it.id_teknisi && !userById(it.id_teknisi)) fail(400, 'Teknisi tidak valid');
+        if ((it.id_teknisi || null) !== d.id_teknisi) d.status_kerja = 'Belum'; // BR-16: ganti teknisi = kerjakan ulang
+        d.id_teknisi = it.id_teknisi || null;
+      }
+      if (it.status_kerja !== undefined) {
+        if (!['Belum', 'Sudah'].includes(it.status_kerja)) fail(400, 'status_kerja harus Belum atau Sudah');
+        if (!isOwner && d.id_teknisi !== u.id_pengguna) fail(403, 'Hanya teknisi treatment ini atau owner yang bisa mengubah status pengerjaannya');
+        if (it.status_kerja === 'Sudah' && !d.id_teknisi) fail(400, 'Isi teknisi dulu sebelum menandai sudah dikerjakan');
+        d.status_kerja = it.status_kerja;
+      }
     }
   }
   if ('id_pengantar' in data) {
@@ -426,7 +440,10 @@ export async function updateOrder(id, data) {
   }
   if (data.status === 'Selesai') {
     if (o.status !== 'Proses') fail(400, 'Order sudah Selesai');
-    if (db.detail.some((d) => d.id_order === o.id_order && !d.id_teknisi)) fail(400, 'Semua item harus punya teknisi sebelum Selesai');
+    const items = db.detail.filter((d) => d.id_order === o.id_order);
+    if (items.some((d) => !d.id_teknisi)) fail(400, 'Semua item harus punya teknisi sebelum Selesai');
+    const belum = items.filter((d) => d.status_kerja !== 'Sudah').length;
+    if (belum) fail(400, `Masih ada ${belum} treatment yang belum ditandai sudah dikerjakan`);
     o.status = 'Selesai';
     o.tanggal_selesai = todayYmd();
     db.fee.push(...buildFeeRows(o));

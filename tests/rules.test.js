@@ -14,6 +14,8 @@ import {
   calcOrder,
   barangId,
   buildFeeRows,
+  assertSiapSelesai,
+  statusKerja,
   calcSummary,
   nextId,
   detailId,
@@ -206,6 +208,25 @@ describe('buildFeeRows (BR-08)', () => {
   it('item tanpa teknisi ditolak', () => {
     const d = details.map((x, i) => (i === 1 ? { ...x, id_teknisi: '' } : x));
     expect(() => buildFeeRows(order, d)).toThrow(/teknisi/);
+  });
+});
+
+describe('assertSiapSelesai & statusKerja (F-08, BR-16)', () => {
+  const d = (id_teknisi, status_kerja) => ({ id_teknisi, status_kerja });
+  it('semua punya teknisi dan Sudah → lolos', () => {
+    expect(() => assertSiapSelesai([d('USR-02', 'Sudah'), d('USR-03', 'Sudah')])).not.toThrow();
+  });
+  it('teknisi kosong, treatment Belum/kosong, atau tanpa item → RuleError', () => {
+    expect(() => assertSiapSelesai([d('', 'Sudah')])).toThrow(/teknisi/);
+    expect(() => assertSiapSelesai([d('USR-02', 'Sudah'), d('USR-03', 'Belum'), d('USR-03', '')])).toThrow(
+      'Masih ada 2 treatment yang belum ditandai sudah dikerjakan',
+    );
+    expect(() => assertSiapSelesai([])).toThrow(RuleError);
+  });
+  it('statusKerja: hanya "Sudah" yang dianggap Sudah', () => {
+    expect([statusKerja(d('x', 'Sudah')), statusKerja(d('x', '')), statusKerja({}), statusKerja(d('x', 'sudah'))]).toEqual([
+      'Sudah', 'Belum', 'Belum', 'Belum',
+    ]);
   });
 });
 

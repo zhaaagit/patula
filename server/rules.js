@@ -8,6 +8,9 @@ export const AREA_GRATIS_KETERANGAN = '';
 export const JENIS_ANTAR = ['ambil_sendiri', 'antar_gratis', 'antar_berbayar'];
 export const METODE_BAYAR = ['Cash', 'QRIS'];
 export const STATUS = { PROSES: 'Proses', SELESAI: 'Selesai' };
+/** BR-16: status pengerjaan per treatment (Detail_Order.status_kerja). Sel kosong = Belum. */
+export const STATUS_KERJA = { BELUM: 'Belum', SUDAH: 'Sudah' };
+export const statusKerja = (d) => (d?.status_kerja === STATUS_KERJA.SUDAH ? STATUS_KERJA.SUDAH : STATUS_KERJA.BELUM);
 
 /** Error validasi aturan bisnis; router memetakannya ke 400 { error }. */
 export class RuleError extends Error {
@@ -198,6 +201,18 @@ export function calcOrder(items, layananMap, delivery = {}) {
   const ongkir = delivery.jenis_antar === 'antar_berbayar' ? Number(delivery.ongkir) : 0;
   const id_pengantar = delivery.jenis_antar === 'ambil_sendiri' ? null : delivery.id_pengantar.trim();
   return { items: hasil, subtotal, jenis_antar: delivery.jenis_antar, ongkir, id_pengantar, total: subtotal + ongkir };
+}
+
+/**
+ * F-08 + BR-16: order siap diselesaikan owner jika semua treatment punya teknisi dan sudah dikerjakan.
+ * Melempar RuleError dengan pesan untuk pengguna.
+ */
+export function assertSiapSelesai(details) {
+  const items = details || [];
+  if (items.length === 0) throw new RuleError('Order tidak punya item');
+  if (items.some((d) => !d.id_teknisi)) throw new RuleError('Semua item harus punya teknisi sebelum Selesai');
+  const belum = items.filter((d) => statusKerja(d) !== STATUS_KERJA.SUDAH).length;
+  if (belum) throw new RuleError(`Masih ada ${belum} treatment yang belum ditandai sudah dikerjakan`);
 }
 
 /**

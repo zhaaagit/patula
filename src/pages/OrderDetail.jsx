@@ -40,8 +40,13 @@ export default function OrderDetail() {
   }
 
   const selesai = order.status === 'Selesai';
-  const bisaUbah = !selesai || user.peran === 'owner';
+  const isOwner = user.peran === 'owner';
+  const bisaUbah = !selesai || isOwner;
   const belumTeknisi = order.items.some((it) => !it.id_teknisi);
+  // BR-16: treatment ditandai teknisinya; owner menyelesaikan order setelah QA.
+  const jumlahSudah = order.items.filter((it) => it.status_kerja === 'Sudah').length;
+  const belumDikerjakan = order.items.length - jumlahSudah;
+  const bisaTandai = (it) => !selesai && !!it.id_teknisi && (isOwner || it.id_teknisi === user.id_pengguna);
 
   const jalankan = async (kunci, fn) => {
     setSibuk(kunci);
@@ -60,6 +65,16 @@ export default function OrderDetail() {
       toast.sukses('Teknisi disimpan');
     });
 
+  const ubahStatusKerja = (it, status_kerja) => {
+    if (status_kerja === 'Belum' && isOwner && it.id_teknisi !== user.id_pengguna) {
+      if (!window.confirm(`Kembalikan "${it.nama_layanan}" ke ${it.nama_teknisi} untuk dikerjakan ulang?`)) return;
+    }
+    jalankan(`kerja-${it.id_detail}`, async () => {
+      setOrder(await updateOrder(order.id_order, { items: [{ id_detail: it.id_detail, status_kerja }] }));
+      toast.sukses(status_kerja === 'Sudah' ? 'Ditandai sudah dikerjakan' : 'Dikembalikan ke belum dikerjakan');
+    });
+  };
+
   const kirimNota = () =>
     jalankan('nota', async () => {
       const w = window.open('', '_blank'); // dibuka dulu agar tidak diblokir pop-up
@@ -75,7 +90,9 @@ export default function OrderDetail() {
 
   const ubahStatus = (status) => {
     const tanya =
-      status === 'Selesai' ? `Tandai ${order.id_order} selesai?` : `Batalkan status Selesai untuk ${order.id_order}?`;
+      status === 'Selesai'
+        ? `Hasil semua treatment sudah dicek (QA). Tandai ${order.id_order} selesai?`
+        : `Batalkan status Selesai untuk ${order.id_order}?`;
     if (!window.confirm(tanya)) return;
     jalankan('status', async () => {
       setOrder(await updateOrder(order.id_order, { status }));
@@ -153,6 +170,7 @@ export default function OrderDetail() {
                     <p className="text-sm font-medium text-slate-800">{it.nama_layanan}</p>
                     <p className="text-sm font-semibold">{formatRupiah(it.harga)}</p>
                   </div>
+                  <StatusKerja status={it.status_kerja} />
                   {it.fee_teknisi !== undefined && (
                     <p className="text-xs text-slate-500">Fee teknisi: {formatRupiah(it.fee_teknisi)}</p>
                   )}
@@ -179,6 +197,22 @@ export default function OrderDetail() {
                       <p className="text-sm">Teknisi: {it.nama_teknisi ?? '—'}</p>
                     )}
                   </div>
+                  {bisaTandai(it) && (
+                    <Button
+                      block
+                      className="mt-2"
+                      variant={it.status_kerja === 'Sudah' ? 'secondary' : 'primary'}
+                      loading={sibuk === `kerja-${it.id_detail}`}
+                      disabled={!!sibuk}
+                      onClick={() => ubahStatusKerja(it, it.status_kerja === 'Sudah' ? 'Belum' : 'Sudah')}
+                    >
+                      {it.status_kerja !== 'Sudah'
+                        ? 'Tandai sudah dikerjakan'
+                        : isOwner && it.id_teknisi !== user.id_pengguna
+                          ? 'Kerjakan ulang'
+                          : 'Batalkan tanda dikerjakan'}
+                    </Button>
+                  )}
                 </div>
               ))}
             </div>
@@ -206,19 +240,53 @@ export default function OrderDetail() {
         </Button>
         {order.status === 'Proses' && (
           <>
-            {belumTeknisi && <p className="text-sm text-amber-700">Isi teknisi semua item dulu sebelum menandai selesai.</p>}
-            <Button block loading={sibuk === 'status'} disabled={belumTeknisi || !!sibuk} onClick={() => ubahStatus('Selesai')}>
-              Tandai Selesai
-            </Button>
+            <p className="text-sm text-slate-600">
+              {jumlahSudah}/{order.items.length} treatment sudah dikerjakan.
+              {!isOwner && ' Order diselesaikan owner setelah hasilnya dicek (QA).'}
+            </p>
+            {isOwner && (
+              <>
+                {belumTeknisi ? (
+                  <p className="text-sm text-amber-700">Isi teknisi semua item dulu sebelum menandai selesai.</p>
+                ) : (
+                  belumDikerjakan > 0 && (
+                    <p className="text-sm text-amber-700">
+                      Masih ada {belumDikerjakan} treatment yang belum ditandai sudah dikerjakan.
+                    </p>
+                  )
+                )}
+                <Button
+                  block
+                  loading={sibuk === 'status'}
+                  disabled={belumTeknisi || belumDikerjakan > 0 || !!sibuk}
+                  onClick={() => ubahStatus('Selesai')}
+                >
+                  Tandai Selesai
+                </Button>
+              </>
+            )}
           </>
         )}
-        {selesai && user.peran === 'owner' && (
+        {selesai && isOwner && (
           <Button block variant="danger" loading={sibuk === 'status'} onClick={() => ubahStatus('Proses')}>
             Batalkan Selesai
           </Button>
         )}
       </div>
     </div>
+  );
+}
+
+function StatusKerja({ status }) {
+  const sudah = status === 'Sudah';
+  return (
+    <span
+      className={`mt-1 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${
+        sudah ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-600'
+      }`}
+    >
+      {sudah ? 'Sudah dikerjakan' : 'Belum dikerjakan'}
+    </span>
   );
 }
 

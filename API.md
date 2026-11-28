@@ -165,7 +165,7 @@ Error `400`: nama kosong / no. HP tidak valid.
 
 ## 4. Order
 
-`jenis_antar`: `ambil_sendiri` | `antar_gratis` | `antar_berbayar`. `status`: `Proses` | `Selesai`. `metode_bayar`: `Cash` | `QRIS`.
+`jenis_antar`: `ambil_sendiri` | `antar_gratis` | `antar_berbayar`. `status`: `Proses` | `Selesai`. `metode_bayar`: `Cash` | `QRIS`. `status_kerja` per item (BR-16): `Belum` | `Sudah` (sel kosong di sheet dibaca `Belum`). Daftar order menyertakan `jumlah_sudah` = jumlah treatment berstatus `Sudah`.
 
 ### GET `/api/orders` · semua
 Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (difilter pada `tanggal_masuk`; tanpa default = semua tanggal), `q` (no. nota / nama pelanggan / no. HP), `pengantar=me` (order dengan `id_pengantar` = pengguna login, untuk tab "Antar-jemput saya"). Urutan: terbaru di atas.
@@ -190,6 +190,7 @@ Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (
       "dibuat_pada": "2026-11-19T09:15:00+07:00",
       "pelanggan": { "id_pelanggan": "PLG-0042", "nama": "Budi", "no_hp": "6281211110001" },
       "jumlah_item": 2,
+      "jumlah_sudah": 1,
       "ringkasan_item": "Fast Clean White, Unyellowing"
     }
   ]
@@ -227,7 +228,8 @@ Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (
       "jenis_barang": "Sneakers putih",
       "harga": 25000,
       "fee_teknisi": 7500,
-      "foto_key": "orders/PTL-261119-003/PTL-261119-003-01.jpg"
+      "foto_key": "orders/PTL-261119-003/PTL-261119-003-01.jpg",
+      "status_kerja": "Sudah"
     },
     {
       "id_detail": "PTL-261119-003-02",
@@ -240,7 +242,8 @@ Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (
       "jenis_barang": "Sneakers putih",
       "harga": 40000,
       "fee_teknisi": 12000,
-      "foto_key": ""
+      "foto_key": "",
+      "status_kerja": "Belum"
     }
   ]
 }
@@ -306,20 +309,28 @@ Kirim hanya yang diubah. Tiga bentuk:
   "metode_bayar": "Cash"
 }
 ```
-**b. Tandai Selesai** (staf & owner; boleh digabung dengan `items` di request yang sama):
+Setiap elemen `items` berisi `id_detail` plus `id_teknisi` dan/atau `status_kerja`. Mengganti teknisi otomatis mengembalikan `status_kerja` treatment itu ke `Belum`.
+
+**b. Tandai treatment sudah dikerjakan / kerjakan ulang** (BR-16; staf hanya untuk treatment yang `id_teknisi`-nya dirinya, owner untuk semua):
+```json
+{ "items": [ { "id_detail": "PTL-261119-003-01", "status_kerja": "Sudah" } ] }
+```
+`"Belum"` membatalkan tanda (staf) atau mengembalikan untuk dikerjakan ulang setelah QA (owner). `400` jika nilai bukan `Belum`/`Sudah` atau menandai `Sudah` pada treatment tanpa teknisi; `403` jika staf mengubah treatment orang lain.
+
+**c. Tandai Selesai** (owner saja, setelah QA; boleh digabung dengan `items` di request yang sama):
 ```json
 { "status": "Selesai" }
 ```
-Backend menolak `400` jika masih ada item tanpa teknisi, mengisi `tanggal_selesai` = hari ini (WIB), dan menulis baris Fee_Staf (BR-08).
+Staf → `403`. Backend menolak `400` jika masih ada item tanpa teknisi atau treatment yang belum `Sudah`, mengisi `tanggal_selesai` = hari ini (WIB), dan menulis baris Fee_Staf (BR-08).
 
-**c. Batalkan Selesai** (owner saja):
+**d. Batalkan Selesai** (owner saja):
 ```json
 { "status": "Proses" }
 ```
 `tanggal_selesai` dikosongkan dan baris Fee_Staf order itu dihapus.
 
 Balasan `200`: objek order lengkap seperti `GET /api/orders/:id`.
-Error: `400` validasi; `403` staf mengubah order `Selesai` atau membatalkan Selesai; `404`.
+Error: `400` validasi; `403` staf menyelesaikan order, mengubah order `Selesai`, membatalkan Selesai, atau mengubah `status_kerja` treatment orang lain; `404`.
 
 ### GET `/api/orders/:id/nota` · semua
 ```json

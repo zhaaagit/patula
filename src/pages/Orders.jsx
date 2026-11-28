@@ -94,6 +94,13 @@ export default function Orders() {
                 <p className="mt-1 truncate text-sm text-slate-500">
                   {o.jumlah_item} item · {o.ringkasan_item}
                 </p>
+                {o.status === 'Proses' && (
+                  <p className={`text-xs ${o.jumlah_sudah === o.jumlah_item ? 'font-semibold text-green-700' : 'text-slate-500'}`}>
+                    {o.jumlah_sudah === o.jumlah_item
+                      ? 'Semua treatment sudah dikerjakan · menunggu QA owner'
+                      : `${o.jumlah_sudah}/${o.jumlah_item} treatment dikerjakan`}
+                  </p>
+                )}
                 <div className="mt-1 flex justify-between text-sm">
                   <span className="text-slate-500">{formatTanggal(o.tanggal_masuk)}</span>
                   <span className="font-semibold">{formatRupiah(o.total)}</span>

@@ -16,7 +16,7 @@ export const SCHEMA = {
   ],
   Detail_Order: [
     'id_detail', 'id_order', 'id_layanan', 'id_teknisi', 'jenis_barang', 'harga', 'fee_teknisi', 'foto_key',
-    'id_barang',
+    'id_barang', 'status_kerja',
   ],
   Fee_Staf: ['id_fee', 'id_order', 'id_pengguna', 'jenis', 'nominal', 'tanggal'],
   Pengeluaran: [
@@ -452,6 +452,13 @@ export async function ensureSheets(env) {
         range: `${quote(name)}!A1:${columnLetter(expected.length - 1)}1`,
         majorDimension: 'ROWS',
         values: [expected],
+      });
+    } else if (header.length < expected.length && header.every((h, j) => h === expected[j])) {
+      // Kolom baru ditambah di akhir (mis. status_kerja, BR-16): tulis header yang kurang saja.
+      toWrite.push({
+        range: `${quote(name)}!${columnLetter(header.length)}1:${columnLetter(expected.length - 1)}1`,
+        majorDimension: 'ROWS',
+        values: [expected.slice(header.length)],
       });
     } else if (header.length !== expected.length || header.some((h, j) => h !== expected[j])) {
       throw new SheetsError(

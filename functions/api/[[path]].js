@@ -16,6 +16,9 @@ import {
 import {
   RuleError,
   STATUS,
+  STATUS_KERJA,
+  statusKerja,
+  assertSiapSelesai,
   METODE_BAYAR,
   nextId,
   detailId,
@@ -464,6 +467,7 @@ function itemView(d, { namaUser, layanan }, viewer) {
     harga: d.harga,
     fee_teknisi: d.fee_teknisi,
     foto_key: d.foto_key ?? '', // BR-15: foto per barang, tersimpan di treatment pertama barang itu
+    status_kerja: statusKerja(d), // BR-16
   };
   if (!canSeeFee(viewer, d.id_teknisi)) delete view.fee_teknisi;
   return view;
@@ -496,6 +500,7 @@ function orderListView(o, details, lk) {
     ...orderCore(o, lk),
     pelanggan: { id_pelanggan: o.id_pelanggan, nama: p?.nama ?? '', no_hp: p?.no_hp ?? '' },
     jumlah_item: items.length,
+    jumlah_sudah: items.filter((d) => statusKerja(d) === STATUS_KERJA.SUDAH).length,
     ringkasan_item: items.map((d) => lk.layanan.get(d.id_layanan)?.nama_layanan ?? d.id_layanan).join(', '),
   };
 }
@@ -641,6 +646,7 @@ async function createOrder({ request, env, user, data }) {
     fee_teknisi: it.fee_teknisi,
     foto_key: '',
     id_barang: barangId(id_order, it.barang_ke),
+    status_kerja: STATUS_KERJA.BELUM,
   }));
 
   // NFR-04: Order + Detail_Order dalam satu operasi tulis.
@@ -706,6 +712,11 @@ async function resolveDuplicateId(env, orderRow, detailRows) {
   return newId;
 }
 
+/**
+ * PATCH order selama Proses: teknisi & status_kerja per treatment, pengantar, metode bayar.
+ * F-08 + BR-16: staf hanya menandai treatment miliknya sudah/belum dikerjakan; menyelesaikan
+ * order (setelah QA) dan membatalkan Selesai hanya oleh owner.
+ */
 async function updateOrder({ request, env, user, data, params }) {
   const order = findOrder(data, params.id);
   const body = await readJson(request);
@@ -713,29 +724,48 @@ async function updateOrder({ request, env, user, data, params }) {
     throw new HttpError(400, 'Tidak ada data yang diubah');
   }
 
+  const isOwner = user.peran === 'owner';
   const wasSelesai = order.status === STATUS.SELESAI;
-  if (wasSelesai && user.peran !== 'owner') throw new HttpError(403, 'Order yang sudah Selesai hanya bisa diubah owner');
+  if (wasSelesai && !isOwner) throw new HttpError(403, 'Order yang sudah Selesai hanya bisa diubah owner');
   if (body.status !== undefined && ![STATUS.PROSES, STATUS.SELESAI].includes(body.status)) {
     throw new HttpError(400, 'Status harus Proses atau Selesai');
   }
   const cancel = wasSelesai && body.status === STATUS.PROSES;
   const finish = !wasSelesai && body.status === STATUS.SELESAI;
+  if (finish && !isOwner) throw new HttpError(403, 'Hanya owner yang bisa menyelesaikan order (setelah QA)');
   if (wasSelesai && body.status === STATUS.SELESAI) throw new HttpError(400, 'Order sudah Selesai');
   // Mengubah teknisi/pengantar pada order Selesai akan membuat Fee_Staf tidak sinkron.
   if (wasSelesai && !cancel) throw new HttpError(400, 'Batalkan status Selesai dulu sebelum mengubah data order');
 
   const orderValues = {};
   const myDetails = detailsOf(data, order.id_order);
-  const detailValues = new Map(); // id_detail → { id_teknisi }
+  const detailValues = new Map(); // id_detail → { id_teknisi?, status_kerja? }
 
   if (body.items !== undefined) {
     if (!Array.isArray(body.items) || body.items.length === 0) throw new HttpError(400, 'items harus berisi minimal 1 item');
     for (const it of body.items) {
       const d = it && typeof it.id_detail === 'string' ? myDetails.find((x) => x.id_detail === it.id_detail) : null;
       if (!d) throw new HttpError(400, 'Item bukan bagian dari order ini');
-      if (it.id_teknisi === undefined) throw new HttpError(400, 'id_teknisi wajib ada (isi null untuk mengosongkan)');
-      const tid = it.id_teknisi === null || it.id_teknisi === '' ? '' : activeUserId(data.Pengguna, it.id_teknisi, 'Teknisi');
-      detailValues.set(d.id_detail, { id_teknisi: tid });
+      if (it.id_teknisi === undefined && it.status_kerja === undefined) {
+        throw new HttpError(400, 'Item harus berisi id_teknisi atau status_kerja');
+      }
+      const v = {};
+      let teknisi = d.id_teknisi || '';
+      if (it.id_teknisi !== undefined) {
+        teknisi = it.id_teknisi === null || it.id_teknisi === '' ? '' : activeUserId(data.Pengguna, it.id_teknisi, 'Teknisi');
+        v.id_teknisi = teknisi;
+        // BR-16: ganti teknisi = pekerjaan dimulai ulang oleh orang baru.
+        if (teknisi !== (d.id_teknisi || '')) v.status_kerja = STATUS_KERJA.BELUM;
+      }
+      if (it.status_kerja !== undefined) {
+        if (!Object.values(STATUS_KERJA).includes(it.status_kerja)) throw new HttpError(400, 'status_kerja harus Belum atau Sudah');
+        if (!isOwner && teknisi !== user.id_pengguna) {
+          throw new HttpError(403, 'Hanya teknisi treatment ini atau owner yang bisa mengubah status pengerjaannya');
+        }
+        if (it.status_kerja === STATUS_KERJA.SUDAH && !teknisi) throw new HttpError(400, 'Isi teknisi dulu sebelum menandai sudah dikerjakan');
+        v.status_kerja = it.status_kerja;
+      }
+      detailValues.set(d.id_detail, v);
     }
   }
   if (body.id_pengantar !== undefined) {
@@ -755,6 +785,7 @@ async function updateOrder({ request, env, user, data, params }) {
     Object.assign(orderValues, { status: STATUS.PROSES, tanggal_selesai: '' });
     write.remove.push(...staleFees.map((f) => ({ sheet: 'Fee_Staf', row: f._row })));
   } else if (finish) {
+    assertSiapSelesai(mergedDetails); // RuleError → 400
     Object.assign(orderValues, { status: STATUS.SELESAI, tanggal_selesai: todayJakarta() });
     const feeRows = buildFeeRows({ ...order, ...orderValues }, mergedDetails); // RuleError → 400
     write.append.Fee_Staf = feeRows;
@@ -764,7 +795,11 @@ async function updateOrder({ request, env, user, data, params }) {
   if (Object.keys(orderValues).length) write.update.push({ sheet: 'Order', row: order._row, values: orderValues });
   for (const d of myDetails) {
     const v = detailValues.get(d.id_detail);
-    if (v && v.id_teknisi !== (d.id_teknisi || '')) write.update.push({ sheet: 'Detail_Order', row: d._row, values: v });
+    if (!v) continue;
+    const berubah = Object.fromEntries(
+      Object.entries(v).filter(([k, x]) => (k === 'status_kerja' ? x !== statusKerja(d) : x !== (d[k] || ''))),
+    );
+    if (Object.keys(berubah).length) write.update.push({ sheet: 'Detail_Order', row: d._row, values: berubah });
   }
   reportCache.clear();
   await batchWrite(env, write);

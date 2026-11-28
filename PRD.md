@@ -42,7 +42,9 @@ Hanya ada **dua peran login**. Tidak ada peran kurir terpisah: antar-jemput dike
 | --- | :---: | :---: |
 | Login | ✓ | ✓ |
 | Input order, upload foto, kirim nota WA | ✓ | ✓ |
-| Lihat & cari semua order, tandai Selesai | ✓ | ✓ |
+| Lihat & cari semua order | ✓ | ✓ |
+| Tandai treatment **yang ia kerjakan** sudah dikerjakan (BR-16) | ✓ | ✓ (semua treatment) |
+| Cek hasil (QA), kembalikan treatment untuk dikerjakan ulang, tandai order Selesai | ✗ | ✓ |
 | Catat pengeluaran | ✓ | ✓ |
 | Lihat fee & ongkir **milik sendiri** | ✓ | ✓ |
 | Lihat fee & ongkir **semua orang** | ✗ | ✓ |
@@ -88,6 +90,7 @@ login, master layanan, pelanggan, input order multi-item, upload foto ke R2, not
 | BR-13 | Setiap order punya `jenis_antar` dengan tiga nilai: `ambil_sendiri`, `antar_gratis` (area gratis), `antar_berbayar` (luar area). Aturan isiannya ada di tabel §6.1. |
 | BR-15 | Satu baris `Detail_Order` = satu **treatment**. Beberapa treatment pada **satu barang** (mis. satu sepatu: Deep Clean + Repaint Sol) memakai `id_barang` yang sama dan boleh dikerjakan teknisi berbeda. Fee tetap per treatment (BR-05, BR-06). `jenis_barang` harus sama dalam satu `id_barang`. Foto dimiliki barang, bukan treatment (F-05). *(Perubahan PRD disetujui owner.)* |
 | BR-14 | Ongkir tidak dihitung otomatis dari jarak atau tarif ojol. Staf mengecek estimasi harga di aplikasi ojol, lalu mengetik nominalnya; sistem hanya memvalidasi dan membagikannya ke pengantar. |
+| BR-16 | Setiap treatment punya `status_kerja`: `Belum` → `Sudah`. Teknisi treatment itu (atau owner) menandai `Sudah` setelah mengerjakannya. Order hanya bisa ditandai **Selesai oleh owner**, setelah owner mengecek hasilnya langsung di tempat (QA) dan semua treatment `Sudah`. Jika hasil belum layak, owner mengembalikan treatment ke `Belum` agar dikerjakan ulang. Mengganti teknisi mengembalikan treatment ke `Belum`. Status order tetap dua (BR-02). *(Revisi disetujui owner.)* |
 
 ### 6.1 Area antar-jemput & ongkir (batas zona ditentukan owner)
 
@@ -165,11 +168,14 @@ Prioritas: **P0** = wajib untuk demo Tahap 4 · **P1** = penting, dikerjakan jik
 - [ ] Daftar order terbaru di atas, dengan filter status (Proses / Selesai / Semua) dan rentang tanggal.
 - [ ] Cari berdasarkan no. nota, nama pelanggan, atau no. HP.
 - [ ] Tab "Antar-jemput saya" menampilkan order dengan `id_pengantar` = pengguna yang login.
-- [ ] Detail order menampilkan item, foto, teknisi, total, dan tombol Kirim Nota / Tandai Selesai.
+- [ ] Detail order menampilkan item, foto, teknisi, status pengerjaan tiap treatment, total, dan tombol Kirim Nota / Tandai Selesai (owner).
 
 ### F-08 Tandai order Selesai · P0
+- [ ] Teknisi menandai treatment yang ia kerjakan "sudah dikerjakan" (BR-16); staf tidak bisa menandai treatment orang lain.
+- [ ] **Hanya owner** yang bisa menandai order Selesai, setelah QA di tempat. Staf yang mencoba → 403.
+- [ ] Owner bisa mengembalikan treatment ke "belum dikerjakan" agar teknisi mengerjakan ulang.
 - [ ] Hanya order berstatus `Proses` yang bisa ditandai Selesai.
-- [ ] Semua item harus sudah punya teknisi; jika belum, sistem meminta diisi dulu.
+- [ ] Semua item harus sudah punya teknisi dan berstatus `Sudah`; jika belum, sistem menolak dan menjelaskan alasannya.
 - [ ] Konfirmasi sebelum menyimpan ("Tandai PTL-261119-003 selesai?").
 - [ ] Sistem mengisi `tanggal_selesai` dan menulis baris Fee_Staf sesuai BR-08.
 - [ ] Order Selesai tidak bisa diubah staf; owner bisa membatalkan status Selesai (P1), dan baris Fee_Staf terkait ikut dihapus.
@@ -285,7 +291,7 @@ Satu entitas = satu sheet. Baris 1 = header persis seperti nama kolom di bawah.
 | **Pelanggan** | `id_pelanggan`, `nama`, `no_hp`, `alamat`, `dibuat_pada` |
 | **Layanan** | `id_layanan`, `nama_layanan`, `harga`, `fee_teknisi`, `aktif` |
 | **Order** | `id_order`, `tanggal_masuk`, `id_pelanggan`, `id_penginput`, `id_pengantar`, `jenis_antar`, `subtotal`, `ongkir`, `total`, `metode_bayar`, `status`, `tanggal_selesai`, `dibuat_pada` |
-| **Detail_Order** | `id_detail`, `id_order`, `id_layanan`, `id_teknisi`, `jenis_barang`, `harga`, `fee_teknisi`, `foto_key`, `id_barang` |
+| **Detail_Order** | `id_detail`, `id_order`, `id_layanan`, `id_teknisi`, `jenis_barang`, `harga`, `fee_teknisi`, `foto_key`, `id_barang`, `status_kerja` (Belum/Sudah) |
 | **Fee_Staf** | `id_fee`, `id_order`, `id_pengguna`, `jenis` (fee/ongkir), `nominal`, `tanggal` |
 | **Pengeluaran** | `id_pengeluaran`, `tanggal`, `kategori`, `nominal`, `keterangan`, `id_pencatat`, `dibuat_pada` |
 
@@ -320,7 +326,7 @@ Semua endpoint di bawah `/api`, format JSON, butuh cookie sesi kecuali login. Pe
 | GET | `/api/orders?status=&from=&to=&q=&pengantar=me` | semua | Daftar order + ringkasan item |
 | GET | `/api/orders/:id` | semua | Detail order + item |
 | POST | `/api/orders` | semua | Buat order (lihat contoh di bawah) |
-| PATCH | `/api/orders/:id` | semua | Isi teknisi/pengantar selama `Proses`; `{status:"Selesai"}` untuk menyelesaikan |
+| PATCH | `/api/orders/:id` | semua | Isi teknisi/pengantar dan `status_kerja` treatment selama `Proses` (staf: treatment miliknya); `{status:"Selesai"}` untuk menyelesaikan (**owner saja**, BR-16) |
 | GET | `/api/orders/:id/nota` | semua | `{text, wa_url}` sesuai Lampiran B |
 | POST | `/api/upload?order=&detail=` | semua | Body gambar (multipart) → simpan ke R2 → `{foto_key}` |
 | GET | `/api/foto/:key` | semua | Stream foto dari R2 |
@@ -372,7 +378,7 @@ Balasan `201`:
 | Login | – | Username, password, tombol Masuk |
 | Order (daftar) | semua | Tab Proses / Selesai / Antar-jemput saya, kolom cari, tombol **+ Order Baru** mengambang |
 | Order Baru | semua | Pilih/tambah pelanggan → kartu item (layanan, jenis barang, teknisi, foto) → jenis antar-jemput (ongkir & pengantar muncul hanya untuk luar area) → metode bayar → total → Simpan |
-| Detail Order | semua | Info pelanggan, item + foto, total, tombol Kirim Nota WA, Tandai Selesai |
+| Detail Order | semua | Info pelanggan, item + foto + status pengerjaan, tombol "Tandai sudah dikerjakan" per treatment, total, tombol Kirim Nota WA, Tandai Selesai (owner) |
 | Pengeluaran | semua | Form singkat + daftar pengeluaran |
 | Fee Saya | semua | Total fee & ongkir periode ini + rincian |
 | Dashboard | owner | Pemilih periode, kartu ringkas, grafik pendapatan harian, grafik pengeluaran per kategori, rekap fee per orang, layanan terlaris |
