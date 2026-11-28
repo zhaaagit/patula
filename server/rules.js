@@ -394,3 +394,75 @@ export function calcSummary(data, from, to) {
     jenis_antar,
   };
 }
+
+// ---------- Pengeluaran (F-09) ----------
+export const KATEGORI_PENGELUARAN = ['Bahan & sabun', 'Peralatan', 'Listrik & air', 'Sewa', 'Gaji', 'Transport', 'Lain-lain'];
+
+// ---------- Ekspor laporan (F-12) ----------
+/**
+ * Data untuk file Excel (dibuat di browser, aturan 11 CLAUDE.md). Tiap sheet = array objek,
+ * kunci = judul kolom Indonesia, uang = angka murni. Bentuk hasil = GET /api/reports/export di API.md.
+ * data: { Order, Detail_Order, Fee_Staf, Pengeluaran, Layanan, Pengguna, Pelanggan }.
+ */
+export function buildExportSheets(data, from, to) {
+  const s = calcSummary(data, from, to);
+  const r = s.ringkasan;
+  const namaUser = new Map((data.Pengguna || []).map((u) => [u.id_pengguna, u.nama]));
+  const namaPlg = new Map((data.Pelanggan || []).map((p) => [p.id_pelanggan, p.nama]));
+  const jumlahItem = new Map();
+  for (const d of data.Detail_Order || []) jumlahItem.set(d.id_order, (jumlahItem.get(d.id_order) || 0) + 1);
+  const byDate = (key) => (a, b) => String(a[key]).localeCompare(String(b[key]));
+
+  return {
+    Ringkasan: [
+      { Keterangan: 'Jumlah order selesai', Nilai: r.order_selesai },
+      { Keterangan: 'Pendapatan', Nilai: r.pendapatan },
+      { Keterangan: 'Total ongkir', Nilai: r.total_ongkir },
+      { Keterangan: 'Total fee teknisi', Nilai: r.total_fee },
+      { Keterangan: 'Total pengeluaran', Nilai: r.total_pengeluaran },
+      { Keterangan: 'Laba bersih', Nilai: r.laba_bersih },
+      { Keterangan: 'Order masih proses', Nilai: r.order_proses },
+      { Keterangan: 'Ambil sendiri', Nilai: s.jenis_antar.ambil_sendiri },
+      { Keterangan: 'Antar-jemput gratis', Nilai: s.jenis_antar.antar_gratis },
+      { Keterangan: 'Antar-jemput berbayar', Nilai: s.jenis_antar.antar_berbayar },
+    ],
+    Order: (data.Order || [])
+      .filter((o) => o.status === STATUS.SELESAI && inRange(o.tanggal_selesai, from, to))
+      .sort(byDate('tanggal_selesai'))
+      .map((o) => ({
+        'No. Nota': o.id_order,
+        'Tanggal Masuk': o.tanggal_masuk,
+        'Tanggal Selesai': o.tanggal_selesai,
+        Pelanggan: namaPlg.get(o.id_pelanggan) ?? '',
+        'Jumlah Item': jumlahItem.get(o.id_order) || 0,
+        'Jenis Antar': o.jenis_antar,
+        Subtotal: Number(o.subtotal) || 0,
+        Ongkir: Number(o.ongkir) || 0,
+        Total: Number(o.total) || 0,
+        'Metode Bayar': o.metode_bayar,
+        Pengantar: namaUser.get(o.id_pengantar) ?? '',
+      })),
+    Pengeluaran: (data.Pengeluaran || [])
+      .filter((e) => inRange(e.tanggal, from, to))
+      .sort(byDate('tanggal'))
+      .map((e) => ({
+        'ID Pengeluaran': e.id_pengeluaran,
+        Tanggal: e.tanggal,
+        Kategori: e.kategori,
+        Nominal: Number(e.nominal) || 0,
+        Keterangan: e.keterangan ?? '',
+        Pencatat: namaUser.get(e.id_pencatat) ?? '',
+      })),
+    Fee: (data.Fee_Staf || [])
+      .filter((f) => inRange(f.tanggal, from, to))
+      .sort(byDate('tanggal'))
+      .map((f) => ({
+        'ID Fee': f.id_fee,
+        'No. Nota': f.id_order,
+        Nama: namaUser.get(f.id_pengguna) ?? '',
+        Jenis: f.jenis,
+        Nominal: Number(f.nominal) || 0,
+        Tanggal: f.tanggal,
+      })),
+  };
+}

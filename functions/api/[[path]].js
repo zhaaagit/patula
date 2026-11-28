@@ -1,7 +1,6 @@
 // Router catch-all untuk semua endpoint /api/* (PRD §11).
 // Pola: withAuth(handler, { role, sheets }) → cek token → 1 batchGet (Pengguna + sheet yang
 // dibutuhkan handler) → pengguna harus aktif → cek peran → handler({ ..., user, data }).
-// Endpoint yang belum dibuat membalas 501 (diisi bertahap, Tahap 7–8).
 
 import { batchGet, batchUpdate, batchWrite, appendRows } from '../../server/sheets.js';
 import {
@@ -32,6 +31,10 @@ import {
   buildFeeRows,
   buildNotaText,
   buildWaUrl,
+  monthRangeJakarta,
+  calcSummary,
+  buildExportSheets,
+  KATEGORI_PENGELUARAN,
 } from '../../server/rules.js';
 
 export function json(data, status = 200, headers = {}) {
@@ -49,8 +52,6 @@ export class HttpError extends Error {
     this.extra = extra;
   }
 }
-
-const notImplemented = () => json({ error: 'Endpoint belum dibuat' }, 501);
 
 async function readJson(request) {
   try {
@@ -82,7 +83,8 @@ function withAuth(handler, { role = null, sheets = [] } = {}) {
   return async (ctx) => {
     const session = await parseSession(ctx);
     if (!session) throw new HttpError(401, 'Silakan login terlebih dahulu');
-    const data = await batchGet(ctx.env, ['Pengguna', ...sheets.filter((s) => s !== 'Pengguna')]);
+    const need = typeof sheets === 'function' ? sheets(ctx) : sheets;
+    const data = await batchGet(ctx.env, ['Pengguna', ...need.filter((s) => s !== 'Pengguna')]);
     const user = data.Pengguna.find((u) => u.id_pengguna === session.id_pengguna);
     if (!user || user.aktif !== true) throw new HttpError(401, 'Sesi tidak berlaku, silakan login ulang');
     if (role && user.peran !== role) throw new HttpError(403, 'Anda tidak punya akses ke fitur ini');
@@ -205,6 +207,14 @@ function listUsers({ data }) {
     .sort((a, b) => String(a.id_pengguna).localeCompare(String(b.id_pengguna)))
     .map(publicUser);
   return json({ users });
+}
+
+// Daftar pengguna aktif untuk dropdown teknisi/pengantar (semua peran; tanpa no. HP).
+function listStaff({ data }) {
+  const staff = data.Pengguna.filter((u) => u.aktif === true)
+    .sort((a, b) => String(a.id_pengguna).localeCompare(String(b.id_pengguna)))
+    .map((u) => ({ id_pengguna: u.id_pengguna, nama: u.nama, peran: u.peran }));
+  return json({ staff });
 }
 
 async function createUser({ request, env, data }) {
@@ -631,6 +641,7 @@ async function createOrder({ request, env, user, data }) {
   }));
 
   // NFR-04: Order + Detail_Order dalam satu operasi tulis.
+  reportCache.clear();
   await batchWrite(env, { append: { Order: [orderRow], Detail_Order: detailRows } });
   const finalId = await resolveDuplicateId(env, orderRow, detailRows);
   if (finalId !== id_order) {
@@ -746,9 +757,128 @@ async function updateOrder({ request, env, user, data, params }) {
     const v = detailValues.get(d.id_detail);
     if (v && v.id_teknisi !== (d.id_teknisi || '')) write.update.push({ sheet: 'Detail_Order', row: d._row, values: v });
   }
+  reportCache.clear();
   await batchWrite(env, write);
 
   return json(orderDetailView({ ...order, ...orderValues }, mergedDetails, lookups(data), user));
+}
+
+// ---------------------------------------------------------------------------
+// Pengeluaran, fee saya, laporan (PRD F-09 s.d. F-12)
+// ---------------------------------------------------------------------------
+
+/** Cache laporan di memori isolate: kunci 'from|to' → { at, value }. Dikosongkan saat ada tulis order/pengeluaran. */
+const REPORT_TTL_MS = 5 * 60 * 1000;
+const MAX_RANGE_DAYS = 366;
+const reportCache = new Map();
+
+/** Periode dari ?from=&to= (default bulan ini WIB). */
+function periodFrom(url) {
+  const def = monthRangeJakarta();
+  const from = url.searchParams.get('from') || def.from;
+  const to = url.searchParams.get('to') || def.to;
+  if (!isValidDate(from) || !isValidDate(to)) throw new HttpError(400, 'Tanggal harus berformat YYYY-MM-DD');
+  if (from > to) throw new HttpError(400, 'Tanggal awal tidak boleh setelah tanggal akhir');
+  if ((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000 >= MAX_RANGE_DAYS) {
+    throw new HttpError(400, `Periode maksimal ${MAX_RANGE_DAYS} hari`);
+  }
+  return { from, to };
+}
+
+function expenseView(e, namaUser) {
+  return {
+    id_pengeluaran: e.id_pengeluaran,
+    tanggal: e.tanggal,
+    kategori: e.kategori,
+    nominal: Number(e.nominal) || 0,
+    keterangan: e.keterangan ?? '',
+    id_pencatat: e.id_pencatat,
+    nama_pencatat: namaUser.get(e.id_pencatat) ?? null,
+    dibuat_pada: e.dibuat_pada ?? '',
+  };
+}
+
+function listExpenses({ url, user, data }) {
+  const { from, to } = periodFrom(url);
+  const namaUser = new Map(data.Pengguna.map((u) => [u.id_pengguna, u.nama]));
+  const expenses = data.Pengeluaran.filter((e) => inRange(e.tanggal, from, to))
+    .filter((e) => user.peran === 'owner' || e.id_pencatat === user.id_pengguna)
+    .sort((a, b) => String(b.tanggal).localeCompare(String(a.tanggal)) || String(b.id_pengeluaran).localeCompare(String(a.id_pengeluaran)))
+    .map((e) => expenseView(e, namaUser));
+  return json({ from, to, kategori: KATEGORI_PENGELUARAN, expenses });
+}
+
+async function createExpense({ request, env, user, data }) {
+  const body = await readJson(request);
+  if (!KATEGORI_PENGELUARAN.includes(body.kategori)) throw new HttpError(400, 'Kategori tidak valid');
+  if (!Number.isInteger(body.nominal) || body.nominal <= 0) throw new HttpError(400, 'Nominal harus bilangan bulat lebih dari 0');
+  let tanggal = todayJakarta();
+  if (body.tanggal !== undefined && body.tanggal !== null && body.tanggal !== '') {
+    if (!isValidDate(body.tanggal)) throw new HttpError(400, 'Tanggal tidak valid');
+    tanggal = body.tanggal;
+  }
+  const ket = body.keterangan;
+  if (ket !== undefined && ket !== null && typeof ket !== 'string') throw new HttpError(400, 'Keterangan harus teks');
+  if (String(ket ?? '').trim().length > 200) throw new HttpError(400, 'Keterangan maksimal 200 karakter');
+
+  const row = {
+    id_pengeluaran: nextId('EXP', data.Pengeluaran.map((e) => e.id_pengeluaran), tanggal),
+    tanggal,
+    kategori: body.kategori,
+    nominal: body.nominal,
+    keterangan: String(ket ?? '').trim(),
+    id_pencatat: user.id_pengguna,
+    dibuat_pada: nowJakarta(),
+  };
+  reportCache.clear();
+  await appendRows(env, 'Pengeluaran', [row]);
+  return json(expenseView(row, new Map([[user.id_pengguna, user.nama]])), 201);
+}
+
+function myFees({ url, user, data }) {
+  const { from, to } = periodFrom(url);
+  const rows = data.Fee_Staf.filter((f) => f.id_pengguna === user.id_pengguna && inRange(f.tanggal, from, to))
+    .sort((a, b) => String(b.tanggal).localeCompare(String(a.tanggal)) || String(a.id_fee).localeCompare(String(b.id_fee)));
+  const sum = (jenis) => rows.filter((f) => f.jenis === jenis).reduce((s, f) => s + (Number(f.nominal) || 0), 0);
+  const total_fee = sum('fee');
+  const total_ongkir = sum('ongkir');
+  return json({
+    from,
+    to,
+    total_fee,
+    total_ongkir,
+    total: total_fee + total_ongkir,
+    rincian: rows.map((f) => ({ id_fee: f.id_fee, id_order: f.id_order, jenis: f.jenis, nominal: Number(f.nominal) || 0, tanggal: f.tanggal })),
+  });
+}
+
+const REPORT_SHEETS = ['Order', 'Detail_Order', 'Fee_Staf', 'Pengeluaran', 'Layanan'];
+
+// Cache hit → hanya sheet Pengguna yang dibaca (untuk cek sesi).
+function reportSheets({ url }) {
+  try {
+    const { from, to } = periodFrom(url);
+    const hit = reportCache.get(`${from}|${to}`);
+    if (hit && Date.now() - hit.at < REPORT_TTL_MS) return [];
+  } catch {
+    /* periode salah: biarkan handler membalas 400 */
+  }
+  return REPORT_SHEETS;
+}
+
+function getReports({ url, data }) {
+  const { from, to } = periodFrom(url);
+  const key = `${from}|${to}`;
+  const hit = reportCache.get(key);
+  if (hit && Date.now() - hit.at < REPORT_TTL_MS) return json(hit.value);
+  const value = calcSummary(data, from, to);
+  reportCache.set(key, { at: Date.now(), value });
+  return json(value);
+}
+
+function getReportExport({ url, data }) {
+  const { from, to } = periodFrom(url);
+  return json({ periode: { from, to }, sheets: buildExportSheets(data, from, to) });
 }
 
 // ---------------------------------------------------------------------------
@@ -847,14 +977,15 @@ const routes = [
   ['POST', 'upload', requireAuth(uploadFoto, { sheets: ['Order', 'Detail_Order'] })],
   ['GET', 'foto/*', requireAuth(getFoto)],
 
-  ['GET', 'expenses', notImplemented],
-  ['POST', 'expenses', notImplemented],
+  ['GET', 'expenses', requireAuth(listExpenses, { sheets: ['Pengeluaran'] })],
+  ['POST', 'expenses', requireAuth(createExpense, { sheets: ['Pengeluaran'] })],
 
-  ['GET', 'fees/me', notImplemented],
+  ['GET', 'fees/me', requireAuth(myFees, { sheets: ['Fee_Staf'] })],
 
-  ['GET', 'reports', notImplemented],
-  ['GET', 'reports/export', notImplemented],
+  ['GET', 'reports', requireRole('owner', getReports, { sheets: reportSheets })],
+  ['GET', 'reports/export', requireRole('owner', getReportExport, { sheets: [...REPORT_SHEETS, 'Pelanggan'] })],
 
+  ['GET', 'staff', requireAuth(listStaff)],
   ['GET', 'users', requireRole('owner', listUsers)],
   ['POST', 'users', requireRole('owner', createUser)],
   ['PATCH', 'users/:id', requireRole('owner', updateUser)],
