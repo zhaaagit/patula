@@ -330,7 +330,7 @@ Format teks: PRD Lampiran B. Buka `wa_url` di tab baru (`window.open(wa_url, '_b
 ## 5. Foto
 
 ### POST `/api/upload?order=&detail=` · semua
-Body `multipart/form-data`, field `file` (gambar hasil kompres di browser: sisi terpanjang ≤ 1280 px, JPEG ±0,8). Ditolak `400` jika bukan JPG/PNG/WEBP, > 1 MB, atau `detail` bukan milik `order`.
+Body `multipart/form-data`, field `file` (gambar hasil kompres di browser: sisi terpanjang ≤ 1280 px, JPEG ±0,8). Ditolak `400` jika bukan JPG/PNG/WEBP, > 1 MB, atau `detail` bukan milik `order`. Isi file dicek dari byte awalnya (bukan hanya `Content-Type`). Staf tidak bisa mengunggah ke order berstatus Selesai (`403`); owner bisa. Mengunggah ulang menimpa foto lama.
 
 Balasan `200`:
 ```json

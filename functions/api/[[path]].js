@@ -756,6 +756,76 @@ async function updateOrder({ request, env, user, data, params }) {
 // ---------------------------------------------------------------------------
 
 // [method, pola path (tanpa awalan /api/), handler]
+// ---------------------------------------------------------------------------
+// Foto (R2) — PRD F-05, §11
+// ---------------------------------------------------------------------------
+
+const MAX_FOTO_BYTES = 1024 * 1024; // 1 MB
+const FOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const FOTO_KEY_RE = /^orders\/[A-Za-z0-9-]+\/[A-Za-z0-9-]+\.jpg$/;
+
+/** Tipe gambar asli dari byte awal (jangan percaya Content-Type dari browser). */
+function sniffImage(buf) {
+  const b = new Uint8Array(buf.slice(0, 12));
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  const tag = (i, t) => [...t].every((c, k) => b[i + k] === c.charCodeAt(0));
+  if (tag(0, 'RIFF') && tag(8, 'WEBP')) return 'image/webp';
+  return null;
+}
+
+async function uploadFoto({ request, env, url, user, data }) {
+  if (!env.FOTO) throw new HttpError(500, 'Penyimpanan foto belum dikonfigurasi');
+  const idOrder = url.searchParams.get('order') || '';
+  const idDetail = url.searchParams.get('detail') || '';
+  if (!idOrder || !idDetail) throw new HttpError(400, 'Parameter order dan detail wajib diisi');
+
+  const len = Number(request.headers.get('Content-Length'));
+  if (len > MAX_FOTO_BYTES + 64 * 1024) throw new HttpError(400, 'Ukuran foto maksimal 1 MB');
+
+  const row = data.Detail_Order.find((d) => d.id_detail === idDetail && d.id_order === idOrder);
+  if (!row) throw new HttpError(400, 'Item tidak ditemukan pada order ini');
+  const order = data.Order.find((o) => o.id_order === idOrder);
+  if (order && order.status === STATUS.SELESAI && user.peran !== 'owner') {
+    throw new HttpError(403, 'Order yang sudah Selesai hanya bisa diubah owner');
+  }
+
+  let file;
+  try {
+    file = (await request.formData()).get('file');
+  } catch {
+    throw new HttpError(400, 'Format unggahan tidak valid (harus multipart/form-data)');
+  }
+  if (!file || typeof file === 'string') throw new HttpError(400, 'File foto wajib diisi (field "file")');
+  if (!FOTO_TYPES.includes(file.type)) throw new HttpError(400, 'Format foto harus JPG, PNG, atau WEBP');
+  if (file.size > MAX_FOTO_BYTES) throw new HttpError(400, 'Ukuran foto maksimal 1 MB');
+  if (file.size === 0) throw new HttpError(400, 'File foto kosong');
+
+  const bytes = await file.arrayBuffer();
+  const type = sniffImage(bytes);
+  if (!type) throw new HttpError(400, 'Isi file bukan gambar JPG, PNG, atau WEBP');
+
+  const foto_key = `orders/${idOrder}/${idDetail}.jpg`;
+  await env.FOTO.put(foto_key, bytes, { httpMetadata: { contentType: type } });
+  await batchUpdate(env, [{ sheet: 'Detail_Order', row: row._row, values: { foto_key } }]);
+  return json({ foto_key });
+}
+
+async function getFoto({ env, params }) {
+  if (!env.FOTO) throw new HttpError(500, 'Penyimpanan foto belum dikonfigurasi');
+  const key = params.rest;
+  if (!FOTO_KEY_RE.test(key)) throw new HttpError(404, 'Foto tidak ditemukan');
+  const obj = await env.FOTO.get(key);
+  if (!obj) throw new HttpError(404, 'Foto tidak ditemukan');
+  return new Response(obj.body, {
+    headers: {
+      'Content-Type': obj.httpMetadata?.contentType || 'image/jpeg',
+      'Cache-Control': 'private, max-age=86400',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 const routes = [
   ['POST', 'login', login],
   ['POST', 'logout', logout],
@@ -774,8 +844,8 @@ const routes = [
   ['PATCH', 'orders/:id', requireAuth(updateOrder, { sheets: [...ORDER_SHEETS, 'Fee_Staf'] })],
   ['GET', 'orders/:id/nota', requireAuth(getNota, { sheets: ORDER_SHEETS })],
 
-  ['POST', 'upload', notImplemented],
-  ['GET', 'foto/*', notImplemented],
+  ['POST', 'upload', requireAuth(uploadFoto, { sheets: ['Order', 'Detail_Order'] })],
+  ['GET', 'foto/*', requireAuth(getFoto)],
 
   ['GET', 'expenses', notImplemented],
   ['POST', 'expenses', notImplemented],
