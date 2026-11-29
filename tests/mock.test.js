@@ -13,7 +13,7 @@ describe('mock API', () => {
     const res = await m.createOrder({
       id_pelanggan: 'PLG-0001',
       items: [
-        { id_layanan: 'LAY-002', jenis_barang: 'Sneakers putih', id_teknisi: 'USR-02' },
+        { id_layanan: 'LAY-002', jenis_barang: 'Sneakers putih' },
         { id_layanan: 'LAY-012', jenis_barang: 'Sneakers putih (sol)', id_teknisi: null },
       ],
       jenis_antar: 'antar_berbayar', ongkir: 10000, id_pengantar: 'USR-03', metode_bayar: 'QRIS',
@@ -22,6 +22,20 @@ describe('mock API', () => {
     expect(res).toMatchObject({ subtotal: 65000, ongkir: 10000, total: 75000, jenis_antar: 'antar_berbayar' });
     expect(res.items[1]).toEqual({ id_detail: `${res.id_order}-02`, id_barang: `${res.id_order}-B2`, harga: 40000, fee_teknisi: 12000 });
     expect(res.wa_url).toMatch(/^https:\/\/wa\.me\/628\d+\?text=/);
+  });
+
+  it('BR-17: teknisi mengambil job sendiri; job orang lain → 409', async () => {
+    const { id_order } = await m.createOrder({
+      id_pelanggan: 'PLG-0001', items: [{ id_layanan: 'LAY-001', jenis_barang: 'x' }],
+      jenis_antar: 'ambil_sendiri', ongkir: 0, id_pengantar: null, metode_bayar: 'Cash',
+    });
+    const id_detail = `${id_order}-01`;
+    expect((await m.getOrders({ job: 'tersedia' })).orders.map((o) => o.id_order)).toContain(id_order);
+    const r = await m.updateOrder(id_order, { items: [{ id_detail, ambil: true }] });
+    expect(r.items[0].id_teknisi).toBe('USR-01'); // sesi mock default = owner
+    expect((await m.getOrders({ job: 'saya' })).orders.map((o) => o.id_order)).toContain(id_order);
+    await m.updateOrder(id_order, { items: [{ id_detail, id_teknisi: 'USR-02' }] });
+    await expect(m.updateOrder(id_order, { items: [{ id_detail, ambil: true }] })).rejects.toMatchObject({ status: 409 });
   });
 
   it('ongkir > 0 pada antar_gratis ditolak 400', async () => {

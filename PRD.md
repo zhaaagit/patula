@@ -43,6 +43,8 @@ Hanya ada **dua peran login**. Tidak ada peran kurir terpisah: antar-jemput dike
 | Login | ✓ | ✓ |
 | Input order, upload foto, kirim nota WA | ✓ | ✓ |
 | Lihat & cari semua order | ✓ | ✓ |
+| Ambil job (treatment) yang belum diambil, lepas job miliknya yang belum dikerjakan (BR-17) | ✓ | ✓ |
+| Tunjuk / pindahkan teknisi suatu treatment (BR-17) | ✗ | ✓ |
 | Tandai treatment **yang ia kerjakan** sudah dikerjakan (BR-16) | ✓ | ✓ (semua treatment) |
 | Cek hasil (QA), kembalikan treatment untuk dikerjakan ulang, tandai order Selesai | ✗ | ✓ |
 | Catat pengeluaran | ✓ | ✓ |
@@ -89,6 +91,7 @@ login, master layanan, pelanggan, input order multi-item, upload foto ke R2, not
 | BR-12 | Semua tanggal memakai zona waktu `Asia/Jakarta`. |
 | BR-13 | Setiap order punya `jenis_antar` dengan tiga nilai: `ambil_sendiri`, `antar_gratis` (area gratis), `antar_berbayar` (luar area). Aturan isiannya ada di tabel §6.1. |
 | BR-15 | Satu baris `Detail_Order` = satu **treatment**. Beberapa treatment pada **satu barang** (mis. satu sepatu: Deep Clean + Repaint Sol) memakai `id_barang` yang sama dan boleh dikerjakan teknisi berbeda. Fee tetap per treatment (BR-05, BR-06). `jenis_barang` harus sama dalam satu `id_barang`. Foto dimiliki barang, bukan treatment (F-05). *(Perubahan PRD disetujui owner.)* |
+| BR-17 | Teknisi **tidak ditunjuk saat input order**. Setiap treatment awalnya belum punya teknisi (job tersedia). Teknisi **mengambil job sendiri** per treatment; sistem mencatat akun yang login sebagai `id_teknisi` (tidak dipilih dari dropdown). Job yang sudah diambil orang lain tidak bisa diambil. Teknisi boleh melepas job miliknya selama `status_kerja` masih `Belum`. Owner boleh menunjuk atau memindahkan teknisi (mis. ada staf tidak masuk). Fee treatment yang belum diambil boleh dilihat semua staf (pengecualian BR-11). *(Revisi disetujui owner.)* |
 | BR-14 | Ongkir tidak dihitung otomatis dari jarak atau tarif ojol. Staf mengecek estimasi harga di aplikasi ojol, lalu mengetik nominalnya; sistem hanya memvalidasi dan membagikannya ke pengantar. |
 | BR-16 | Setiap treatment punya `status_kerja`: `Belum` → `Sudah`. Teknisi treatment itu (atau owner) menandai `Sudah` setelah mengerjakannya. Order hanya bisa ditandai **Selesai oleh owner**, setelah owner mengecek hasilnya langsung di tempat (QA) dan semua treatment `Sudah`. Jika hasil belum layak, owner mengembalikan treatment ke `Belum` agar dikerjakan ulang. Mengganti teknisi mengembalikan treatment ke `Belum`. Status order tetap dua (BR-02). *(Revisi disetujui owner.)* |
 
@@ -138,13 +141,13 @@ Prioritas: **P0** = wajib untuk demo Tahap 4 · **P1** = penting, dikerjakan jik
 
 ### F-04 Input order · P0
 *Sebagai staf, saya ingin mencatat order satu nota berisi banyak item.*
-- [ ] Form berisi: pelanggan, daftar barang (jenis barang, foto), tiap barang berisi satu atau lebih treatment (layanan, teknisi), **jenis antar-jemput** (`ambil_sendiri` / `antar_gratis` / `antar_berbayar`), ongkir, pengantar, metode bayar.
+- [ ] Form berisi: pelanggan, daftar barang (jenis barang, foto), tiap barang berisi satu atau lebih treatment (layanan; teknisi tidak dipilih, BR-17), **jenis antar-jemput** (`ambil_sendiri` / `antar_gratis` / `antar_berbayar`), ongkir, pengantar, metode bayar.
 - [ ] Barang dan treatment bisa ditambah/dihapus sebelum disimpan; minimal 1 barang dengan 1 treatment. Satu barang boleh punya banyak treatment dengan teknisi berbeda (BR-15).
 - [ ] Subtotal dan total dihitung otomatis di layar; backend **menghitung ulang** dari harga di sheet Layanan (tidak percaya angka dari browser).
 - [ ] Kolom ongkir terkunci `0` untuk `ambil_sendiri` dan `antar_gratis`; terbuka dan wajib > 0 hanya untuk `antar_berbayar`.
 - [ ] Untuk `antar_gratis` dan `antar_berbayar`, kolom pengantar wajib diisi (staf/owner); untuk `ambil_sendiri` harus kosong. Backend menolak ongkir > 0 pada jenis selain `antar_berbayar` (NFR-07).
 - [ ] Satu nota hanya punya **satu** ongkir dan **satu** pengantar, walaupun jemput dan antar dilakukan terpisah.
-- [ ] Teknisi per treatment boleh dikosongkan saat input dan diisi sebelum Selesai.
+- [ ] Teknisi tidak diisi saat input; semua treatment tersimpan sebagai job tersedia dan diambil teknisi sebelum Selesai (BR-17).
 - [ ] Simpan → nomor nota otomatis `PTL-YYMMDD-NNN` (urut per hari), status `Proses`.
 - [ ] Satu order disimpan dengan **satu** permintaan tulis ke Google Sheets (lihat NFR-04).
 - [ ] Setelah tersimpan, tampil ringkasan nota dan tombol **Kirim Nota WA**.
@@ -168,6 +171,8 @@ Prioritas: **P0** = wajib untuk demo Tahap 4 · **P1** = penting, dikerjakan jik
 - [ ] Daftar order terbaru di atas, dengan filter status (Proses / Selesai / Semua) dan rentang tanggal.
 - [ ] Cari berdasarkan no. nota, nama pelanggan, atau no. HP.
 - [ ] Tab "Antar-jemput saya" menampilkan order dengan `id_pengantar` = pengguna yang login.
+- [ ] Tab "Job tersedia" menampilkan order `Proses` yang masih punya treatment tanpa teknisi; tab "Job saya" menampilkan order `Proses` yang punya treatment milik pengguna login yang belum `Sudah` (BR-17).
+- [ ] Di detail order, treatment tanpa teknisi punya tombol **Ambil job**; teknisi pemilik job punya tombol **Lepas job** selama belum dikerjakan. Jika job keburu diambil orang lain, sistem menolak dan menyebut namanya.
 - [ ] Detail order menampilkan item, foto, teknisi, status pengerjaan tiap treatment, total, dan tombol Kirim Nota / Tandai Selesai (owner).
 
 ### F-08 Tandai order Selesai · P0
@@ -175,7 +180,7 @@ Prioritas: **P0** = wajib untuk demo Tahap 4 · **P1** = penting, dikerjakan jik
 - [ ] **Hanya owner** yang bisa menandai order Selesai, setelah QA di tempat. Staf yang mencoba → 403.
 - [ ] Owner bisa mengembalikan treatment ke "belum dikerjakan" agar teknisi mengerjakan ulang.
 - [ ] Hanya order berstatus `Proses` yang bisa ditandai Selesai.
-- [ ] Semua item harus sudah punya teknisi dan berstatus `Sudah`; jika belum, sistem menolak dan menjelaskan alasannya.
+- [ ] Semua item harus sudah diambil teknisi dan berstatus `Sudah`; jika belum, sistem menolak dan menjelaskan alasannya.
 - [ ] Konfirmasi sebelum menyimpan ("Tandai PTL-261119-003 selesai?").
 - [ ] Sistem mengisi `tanggal_selesai` dan menulis baris Fee_Staf sesuai BR-08.
 - [ ] Order Selesai tidak bisa diubah staf; owner bisa membatalkan status Selesai (P1), dan baris Fee_Staf terkait ikut dihapus.
@@ -323,10 +328,10 @@ Semua endpoint di bawah `/api`, format JSON, butuh cookie sesi kecuali login. Pe
 | POST / PATCH | `/api/services`, `/api/services/:id` | owner | Tambah / ubah / nonaktifkan layanan |
 | GET | `/api/customers?q=` | semua | Cari pelanggan (nama/no. HP) |
 | POST | `/api/customers` | semua | Tambah pelanggan |
-| GET | `/api/orders?status=&from=&to=&q=&pengantar=me` | semua | Daftar order + ringkasan item |
+| GET | `/api/orders?status=&from=&to=&q=&pengantar=me&job=tersedia\|saya` | semua | Daftar order + ringkasan item |
 | GET | `/api/orders/:id` | semua | Detail order + item |
 | POST | `/api/orders` | semua | Buat order (lihat contoh di bawah) |
-| PATCH | `/api/orders/:id` | semua | Isi teknisi/pengantar dan `status_kerja` treatment selama `Proses` (staf: treatment miliknya); `{status:"Selesai"}` untuk menyelesaikan (**owner saja**, BR-16) |
+| PATCH | `/api/orders/:id` | semua | Ambil/lepas job (`ambil`/`lepas`, BR-17), tunjuk teknisi (`id_teknisi`, **owner saja**), pengantar, dan `status_kerja` treatment selama `Proses` (staf: treatment miliknya); `{status:"Selesai"}` untuk menyelesaikan (**owner saja**, BR-16) |
 | GET | `/api/orders/:id/nota` | semua | `{text, wa_url}` sesuai Lampiran B |
 | POST | `/api/upload?order=&detail=` | semua | Body gambar (multipart) → simpan ke R2 → `{foto_key}` |
 | GET | `/api/foto/:key` | semua | Stream foto dari R2 |
@@ -342,8 +347,8 @@ Semua endpoint di bawah `/api`, format JSON, butuh cookie sesi kecuali login. Pe
 {
   "id_pelanggan": "PLG-0042",
   "items": [
-    { "id_layanan": "LAY-002", "jenis_barang": "Sneakers putih", "id_teknisi": "USR-02", "barang_ke": 1 },
-    { "id_layanan": "LAY-012", "jenis_barang": "Sneakers putih", "id_teknisi": null, "barang_ke": 1 }
+    { "id_layanan": "LAY-002", "jenis_barang": "Sneakers putih", "barang_ke": 1 },
+    { "id_layanan": "LAY-012", "jenis_barang": "Sneakers putih", "barang_ke": 1 }
   ],
   "jenis_antar": "antar_berbayar",
   "ongkir": 10000,
@@ -376,9 +381,9 @@ Balasan `201`:
 | Halaman | Peran | Isi utama |
 | --- | --- | --- |
 | Login | – | Username, password, tombol Masuk |
-| Order (daftar) | semua | Tab Proses / Selesai / Antar-jemput saya, kolom cari, tombol **+ Order Baru** mengambang |
-| Order Baru | semua | Pilih/tambah pelanggan → kartu item (layanan, jenis barang, teknisi, foto) → jenis antar-jemput (ongkir & pengantar muncul hanya untuk luar area) → metode bayar → total → Simpan |
-| Detail Order | semua | Info pelanggan, item + foto + status pengerjaan, tombol "Tandai sudah dikerjakan" per treatment, total, tombol Kirim Nota WA, Tandai Selesai (owner) |
+| Order (daftar) | semua | Tab Proses / Job tersedia / Job saya / Selesai / Antar-jemput saya, kolom cari, tombol **+ Order Baru** mengambang |
+| Order Baru | semua | Pilih/tambah pelanggan → kartu barang (jenis barang, foto) berisi treatment (layanan) → jenis antar-jemput (ongkir & pengantar muncul hanya untuk luar area) → metode bayar → total → Simpan |
+| Detail Order | semua | Info pelanggan, item + foto + status pengerjaan, tombol "Ambil job" / "Lepas job" dan "Tandai sudah dikerjakan" per treatment, dropdown teknisi (owner), total, tombol Kirim Nota WA, Tandai Selesai (owner) |
 | Pengeluaran | semua | Form singkat + daftar pengeluaran |
 | Fee Saya | semua | Total fee & ongkir periode ini + rincian |
 | Dashboard | owner | Pemilih periode, kartu ringkas, grafik pendapatan harian, grafik pengeluaran per kategori, rekap fee per orang, layanan terlaris |

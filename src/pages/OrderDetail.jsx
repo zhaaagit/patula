@@ -19,13 +19,14 @@ export default function OrderDetail() {
 
   const muat = useCallback(async () => {
     try {
-      const [o, s] = await Promise.all([getOrder(id), getStaff()]);
+      // Daftar staf hanya dipakai owner untuk menunjuk/memindahkan teknisi (BR-17).
+      const [o, s] = await Promise.all([getOrder(id), user.peran === 'owner' ? getStaff() : null]);
       setOrder(o);
-      setStaff(s.staff);
+      setStaff(s?.staff ?? []);
     } catch (e) {
       setError(e.message);
     }
-  }, [id]);
+  }, [id, user.peran]);
   useEffect(() => {
     muat();
   }, [muat]);
@@ -42,6 +43,7 @@ export default function OrderDetail() {
   const selesai = order.status === 'Selesai';
   const isOwner = user.peran === 'owner';
   const bisaUbah = !selesai || isOwner;
+  const milikSaya = (it) => !!it.id_teknisi && it.id_teknisi === user.id_pengguna;
   const belumTeknisi = order.items.some((it) => !it.id_teknisi);
   // BR-16: treatment ditandai teknisinya; owner menyelesaikan order setelah QA.
   const jumlahSudah = order.items.filter((it) => it.status_kerja === 'Sudah').length;
@@ -64,6 +66,26 @@ export default function OrderDetail() {
       setOrder(await updateOrder(order.id_order, { items: [{ id_detail: it.id_detail, id_teknisi: idTeknisi || null }] }));
       toast.sukses('Teknisi disimpan');
     });
+
+  // BR-17: teknisi = akun yang login; backend mengisi id_teknisi dari sesi.
+  const ambilJob = (it) =>
+    jalankan(`job-${it.id_detail}`, async () => {
+      try {
+        setOrder(await updateOrder(order.id_order, { items: [{ id_detail: it.id_detail, ambil: true }] }));
+        toast.sukses('Job diambil');
+      } catch (e) {
+        if (e.status === 409) setOrder(await getOrder(order.id_order)); // keduluan orang lain: tampilkan siapa
+        throw e;
+      }
+    });
+
+  const lepasJob = (it) => {
+    if (!window.confirm(`Lepas job "${it.nama_layanan}"? Job kembali tersedia untuk teknisi lain.`)) return;
+    jalankan(`job-${it.id_detail}`, async () => {
+      setOrder(await updateOrder(order.id_order, { items: [{ id_detail: it.id_detail, lepas: true }] }));
+      toast.sukses('Job dilepas');
+    });
+  };
 
   const ubahStatusKerja = (it, status_kerja) => {
     if (status_kerja === 'Belum' && isOwner && it.id_teknisi !== user.id_pengguna) {
@@ -175,16 +197,16 @@ export default function OrderDetail() {
                     <p className="text-xs text-slate-500">Fee teknisi: {formatRupiah(it.fee_teknisi)}</p>
                   )}
                   <div className="mt-2">
-                    {bisaUbah ? (
+                    {isOwner && !selesai ? (
                       <div className="flex items-end gap-2">
                         <Select
                           className="flex-1"
                           label="Teknisi"
                           value={it.id_teknisi ?? ''}
-                          disabled={sibuk === it.id_detail}
+                          disabled={!!sibuk}
                           onChange={(e) => isiTeknisi(it, e.target.value)}
                         >
-                          <option value="">— Belum ditentukan —</option>
+                          <option value="">— Belum diambil —</option>
                           {staff.map((u) => (
                             <option key={u.id_pengguna} value={u.id_pengguna}>
                               {u.nama}
@@ -194,9 +216,16 @@ export default function OrderDetail() {
                         {sibuk === it.id_detail && <Spinner className="mb-3 h-5 w-5 text-blue-600" />}
                       </div>
                     ) : (
-                      <p className="text-sm">Teknisi: {it.nama_teknisi ?? '—'}</p>
+                      <p className="text-sm">
+                        Teknisi: {it.id_teknisi ? (milikSaya(it) ? `${it.nama_teknisi} (Anda)` : it.nama_teknisi ?? '—') : 'belum diambil'}
+                      </p>
                     )}
                   </div>
+                  {!selesai && !it.id_teknisi && (
+                    <Button block className="mt-2" loading={sibuk === `job-${it.id_detail}`} disabled={!!sibuk} onClick={() => ambilJob(it)}>
+                      Ambil job
+                    </Button>
+                  )}
                   {bisaTandai(it) && (
                     <Button
                       block
@@ -211,6 +240,18 @@ export default function OrderDetail() {
                         : isOwner && it.id_teknisi !== user.id_pengguna
                           ? 'Kerjakan ulang'
                           : 'Batalkan tanda dikerjakan'}
+                    </Button>
+                  )}
+                  {!selesai && milikSaya(it) && it.status_kerja !== 'Sudah' && (
+                    <Button
+                      block
+                      className="mt-2"
+                      variant="secondary"
+                      loading={sibuk === `job-${it.id_detail}`}
+                      disabled={!!sibuk}
+                      onClick={() => lepasJob(it)}
+                    >
+                      Lepas job
                     </Button>
                   )}
                 </div>
@@ -247,7 +288,7 @@ export default function OrderDetail() {
             {isOwner && (
               <>
                 {belumTeknisi ? (
-                  <p className="text-sm text-amber-700">Isi teknisi semua item dulu sebelum menandai selesai.</p>
+                  <p className="text-sm text-amber-700">Masih ada treatment yang belum diambil teknisi.</p>
                 ) : (
                   belumDikerjakan > 0 && (
                     <p className="text-sm text-amber-700">

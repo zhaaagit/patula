@@ -10,7 +10,7 @@ import BarangCard from '../components/order/BarangCard.jsx';
 import { kompresDanUnggah } from '../components/order/photo.js';
 
 let seq = 0;
-const treatmentKosong = () => ({ key: ++seq, id_layanan: '', id_teknisi: '' });
+const treatmentKosong = () => ({ key: ++seq, id_layanan: '' });
 const barangKosong = () => ({ key: ++seq, jenis_barang: '', file: null, treatments: [treatmentKosong()] });
 
 export default function OrderNew() {
@@ -86,7 +86,6 @@ export default function OrderNew() {
         items: items.map((it) => ({
           id_layanan: it.id_layanan,
           jenis_barang: it.jenis_barang.trim(),
-          id_teknisi: it.id_teknisi || null,
           barang_ke: it.barang_ke,
         })),
         jenis_antar: jenis,
@@ -198,7 +197,6 @@ export default function OrderNew() {
           nomor={i + 1}
           barang={b}
           services={services}
-          staff={staff}
           canRemove={barangList.length > 1}
           onChange={(p) => ubahBarang(b.key, p)}
           onChangeTreatment={(kt, p) => ubahTreatment(b.key, kt, p)}

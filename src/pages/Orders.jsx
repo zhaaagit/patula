@@ -7,6 +7,9 @@ import StatusBadge from '../components/order/StatusBadge.jsx';
 
 const TAB = [
   { key: 'Proses', label: 'Proses', filter: { status: 'Proses' } },
+  // BR-17: teknisi mengambil job sendiri
+  { key: 'tersedia', label: 'Job tersedia', filter: { job: 'tersedia' } },
+  { key: 'jobsaya', label: 'Job saya', filter: { job: 'saya' } },
   { key: 'Selesai', label: 'Selesai', filter: { status: 'Selesai' } },
   { key: 'saya', label: 'Antar-jemput saya', filter: { pengantar: 'me' } },
 ];
@@ -44,7 +47,7 @@ export default function Orders() {
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-bold text-slate-900">Order</h1>
-      <div className="flex gap-1 rounded-xl bg-slate-200 p-1" role="tablist">
+      <div className="flex gap-1 overflow-x-auto rounded-xl bg-slate-200 p-1" role="tablist">
         {TAB.map((t) => (
           <button
             key={t.key}
@@ -52,7 +55,7 @@ export default function Orders() {
             role="tab"
             aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
-            className={`min-h-[44px] flex-1 rounded-lg px-2 text-sm font-semibold ${
+            className={`min-h-[44px] flex-1 shrink-0 whitespace-nowrap rounded-lg px-3 text-sm font-semibold ${
               tab === t.key ? 'bg-white text-blue-700 shadow' : 'text-slate-600'
             }`}
           >
@@ -99,6 +102,16 @@ export default function Orders() {
                     {o.jumlah_sudah === o.jumlah_item
                       ? 'Semua treatment sudah dikerjakan · menunggu QA owner'
                       : `${o.jumlah_sudah}/${o.jumlah_item} treatment dikerjakan`}
+                  </p>
+                )}
+                {o.status === 'Proses' && (o.jumlah_tersedia > 0 || o.jumlah_job_saya > 0) && (
+                  <p className="text-xs font-semibold text-blue-700">
+                    {[
+                      o.jumlah_tersedia > 0 && `${o.jumlah_tersedia} job belum diambil`,
+                      o.jumlah_job_saya > 0 && `${o.jumlah_job_saya} job saya belum dikerjakan`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                 )}
                 <div className="mt-1 flex justify-between text-sm">

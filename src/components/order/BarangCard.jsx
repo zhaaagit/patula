@@ -4,9 +4,10 @@ import { formatRupiah } from '../../lib/format.js';
 
 /**
  * Satu barang (sepatu/tas/topi…) dengan satu atau banyak treatment (BR-15).
- * Jenis barang dan foto diisi sekali per barang; layanan dan teknisi diisi per treatment.
+ * Jenis barang dan foto diisi sekali per barang; layanan diisi per treatment.
+ * Teknisi tidak dipilih di sini: teknisi mengambil job sendiri dari detail order (BR-17).
  */
-export default function BarangCard({ nomor, barang, services, staff, onChange, onChangeTreatment, onAddTreatment, onRemoveTreatment, onRemove, canRemove }) {
+export default function BarangCard({ nomor, barang, services, onChange, onChangeTreatment, onAddTreatment, onRemoveTreatment, onRemove, canRemove }) {
   const preview = useMemo(() => (barang.file ? URL.createObjectURL(barang.file) : null), [barang.file]);
   useEffect(() => () => preview && URL.revokeObjectURL(preview), [preview]);
 
@@ -65,14 +66,6 @@ export default function BarangCard({ nomor, barang, services, staff, onChange, o
                 ))}
               </Select>
               {layanan && <p className="text-sm text-slate-600">Harga: {formatRupiah(layanan.harga)}</p>}
-              <Select label="Teknisi (boleh diisi nanti)" value={t.id_teknisi} onChange={(e) => onChangeTreatment(t.key, { id_teknisi: e.target.value })}>
-                <option value="">— Belum ditentukan —</option>
-                {staff.map((u) => (
-                  <option key={u.id_pengguna} value={u.id_pengguna}>
-                    {u.nama}
-                  </option>
-                ))}
-              </Select>
             </div>
           );
         })}

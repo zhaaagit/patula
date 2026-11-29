@@ -165,10 +165,10 @@ Error `400`: nama kosong / no. HP tidak valid.
 
 ## 4. Order
 
-`jenis_antar`: `ambil_sendiri` | `antar_gratis` | `antar_berbayar`. `status`: `Proses` | `Selesai`. `metode_bayar`: `Cash` | `QRIS`. `status_kerja` per item (BR-16): `Belum` | `Sudah` (sel kosong di sheet dibaca `Belum`). Daftar order menyertakan `jumlah_sudah` = jumlah treatment berstatus `Sudah`.
+`jenis_antar`: `ambil_sendiri` | `antar_gratis` | `antar_berbayar`. `status`: `Proses` | `Selesai`. `metode_bayar`: `Cash` | `QRIS`. `status_kerja` per item (BR-16): `Belum` | `Sudah` (sel kosong di sheet dibaca `Belum`). Daftar order menyertakan `jumlah_sudah` = jumlah treatment berstatus `Sudah`, `jumlah_tersedia` = treatment yang belum diambil teknisi, dan `jumlah_job_saya` = treatment milik pengguna login yang belum `Sudah` (BR-17).
 
 ### GET `/api/orders` · semua
-Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (difilter pada `tanggal_masuk`; tanpa default = semua tanggal), `q` (no. nota / nama pelanggan / no. HP), `pengantar=me` (order dengan `id_pengantar` = pengguna login, untuk tab "Antar-jemput saya"). Urutan: terbaru di atas.
+Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (difilter pada `tanggal_masuk`; tanpa default = semua tanggal), `q` (no. nota / nama pelanggan / no. HP), `pengantar=me` (order dengan `id_pengantar` = pengguna login, untuk tab "Antar-jemput saya"), `job=tersedia|saya` (BR-17, hanya order `Proses`: `tersedia` = ada treatment tanpa teknisi; `saya` = ada treatment milik pengguna login yang belum `Sudah`; nilai lain `400`). Urutan: terbaru di atas.
 
 ```json
 {
@@ -191,6 +191,8 @@ Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (
       "pelanggan": { "id_pelanggan": "PLG-0042", "nama": "Budi", "no_hp": "6281211110001" },
       "jumlah_item": 2,
       "jumlah_sudah": 1,
+      "jumlah_tersedia": 1,
+      "jumlah_job_saya": 0,
       "ringkasan_item": "Fast Clean White, Unyellowing"
     }
   ]
@@ -248,7 +250,7 @@ Query (semua opsional): `status=Proses|Selesai` (kosong = semua), `from`, `to` (
   ]
 }
 ```
-**Visibilitas fee (BR-11):** untuk **staf**, `fee_teknisi` pada item hanya ada jika `id_teknisi` item = pengguna login; pada item lain (termasuk yang belum punya teknisi) kuncinya **tidak dikirim**. Owner menerima semua. Aturan sama berlaku untuk balasan `PATCH` dan `201` dari `POST`. UI jangan bergantung pada `fee_teknisi` untuk item orang lain.
+**Visibilitas fee (BR-11, BR-17):** untuk **staf**, `fee_teknisi` pada item hanya ada jika `id_teknisi` item = pengguna login **atau item belum diambil siapa pun** (agar teknisi bisa menimbang job); pada item milik orang lain kuncinya **tidak dikirim**. Owner menerima semua. Aturan sama berlaku untuk balasan `PATCH` dan `201` dari `POST`. UI jangan bergantung pada `fee_teknisi` untuk item orang lain.
 
 Foto ditampilkan dengan `<img src={fotoUrl(item.foto_key)}>` (null jika `foto_key` kosong). **Foto milik barang (BR-15):** hanya treatment pertama tiap `id_barang` yang punya `foto_key`; baris lain kosong. UI mengelompokkan item per `id_barang` dan mengambil foto dari baris yang terisi. Baris lama tanpa `id_barang` dibaca sebagai barang tersendiri (`id_barang` = `id_detail`).
 
@@ -258,8 +260,8 @@ Request (contoh PRD §11):
 {
   "id_pelanggan": "PLG-0042",
   "items": [
-    { "id_layanan": "LAY-002", "jenis_barang": "Sneakers putih", "id_teknisi": "USR-02", "barang_ke": 1 },
-    { "id_layanan": "LAY-012", "jenis_barang": "Sneakers putih", "id_teknisi": null, "barang_ke": 1 }
+    { "id_layanan": "LAY-002", "jenis_barang": "Sneakers putih", "barang_ke": 1 },
+    { "id_layanan": "LAY-012", "jenis_barang": "Sneakers putih", "barang_ke": 1 }
   ],
   "jenis_antar": "antar_berbayar",
   "ongkir": 10000,
@@ -275,7 +277,7 @@ Aturan (PRD §6.1, divalidasi di backend):
 | `antar_gratis` | harus `0` | wajib |
 | `antar_berbayar` | wajib integer > 0 | wajib |
 
-Harga dan fee **tidak dikirim** dari browser; backend menyalinnya dari sheet Layanan. `id_teknisi` per item boleh `null`.
+Harga dan fee **tidak dikirim** dari browser; backend menyalinnya dari sheet Layanan. **Teknisi tidak diisi saat input (BR-17):** semua treatment tersimpan tanpa teknisi; `id_teknisi` boleh dihilangkan atau `null`/`""`, nilai lain `400`.
 
 **Barang & treatment (BR-15):** satu item = satu treatment. `barang_ke` (opsional, integer ≥ 1) mengelompokkan treatment yang dikerjakan pada barang yang sama; backend menomori ulang 1..N menurut kemunculan dan mengisi `id_barang` (`{id_order}-B{N}`). `jenis_barang` harus sama dalam satu `barang_ke`, kalau tidak `400`. Item tanpa `barang_ke` = barang tersendiri.
 
@@ -294,14 +296,21 @@ Balasan `201`:
   "wa_url": "https://wa.me/6281211110001?text=%2ANOTA%20PATULA.CO%2A%0ANo.%20Nota%20%3A%20PTL-261119-003..."
 }
 ```
-Error `400`: tidak ada item, pelanggan/layanan/teknisi/pengantar tidak valid, layanan nonaktif, aturan tabel di atas dilanggar, metode bayar bukan Cash/QRIS.
+Error `400`: tidak ada item, pelanggan/layanan/pengantar tidak valid, `id_teknisi` diisi, layanan nonaktif, aturan tabel di atas dilanggar, metode bayar bukan Cash/QRIS.
 
 Setelah `201`, unggah foto per item memakai `id_detail` (lihat §5).
 
 ### PATCH `/api/orders/:id` · semua (dengan batasan)
-Kirim hanya yang diubah. Tiga bentuk:
+Kirim hanya yang diubah. Bentuknya:
 
-**a. Isi/ubah data selama `Proses`** (staf & owner):
+**a. Ambil / lepas job** (BR-17, staf & owner, selama `Proses`). Teknisi = akun yang login; browser tidak mengirim id teknisi:
+```json
+{ "items": [ { "id_detail": "PTL-261119-003-02", "ambil": true } ] }
+{ "items": [ { "id_detail": "PTL-261119-003-02", "lepas": true } ] }
+```
+`ambil`: `409 { "error": "Job sudah diambil Dimas" }` jika treatment sudah milik orang lain; mengambil job sendiri lagi tidak mengubah apa pun. `lepas`: hanya job milik sendiri (`403`), dan hanya selama `Belum` (`400`, batalkan tanda dulu). Boleh digabung dengan `status_kerja` di elemen yang sama (`{ "ambil": true, "status_kerja": "Sudah" }`).
+
+**b. Tunjuk / pindahkan teknisi, isi pengantar & metode** (`id_teknisi` **owner saja**, staf `403`; `id_pengantar`/`metode_bayar` staf & owner):
 ```json
 {
   "items": [ { "id_detail": "PTL-261119-003-02", "id_teknisi": "USR-03" } ],
@@ -309,28 +318,28 @@ Kirim hanya yang diubah. Tiga bentuk:
   "metode_bayar": "Cash"
 }
 ```
-Setiap elemen `items` berisi `id_detail` plus `id_teknisi` dan/atau `status_kerja`. Mengganti teknisi otomatis mengembalikan `status_kerja` treatment itu ke `Belum`.
+`id_teknisi: null` mengosongkan (job kembali tersedia). Setiap elemen `items` berisi `id_detail` plus **salah satu** dari `ambil` / `lepas` / `id_teknisi` (lebih dari satu → `400`), dan/atau `status_kerja`. Pergantian teknisi dengan cara apa pun otomatis mengembalikan `status_kerja` treatment itu ke `Belum`.
 
-**b. Tandai treatment sudah dikerjakan / kerjakan ulang** (BR-16; staf hanya untuk treatment yang `id_teknisi`-nya dirinya, owner untuk semua):
+**c. Tandai treatment sudah dikerjakan / kerjakan ulang** (BR-16; staf hanya untuk treatment yang `id_teknisi`-nya dirinya, owner untuk semua):
 ```json
 { "items": [ { "id_detail": "PTL-261119-003-01", "status_kerja": "Sudah" } ] }
 ```
 `"Belum"` membatalkan tanda (staf) atau mengembalikan untuk dikerjakan ulang setelah QA (owner). `400` jika nilai bukan `Belum`/`Sudah` atau menandai `Sudah` pada treatment tanpa teknisi; `403` jika staf mengubah treatment orang lain.
 
-**c. Tandai Selesai** (owner saja, setelah QA; boleh digabung dengan `items` di request yang sama):
+**d. Tandai Selesai** (owner saja, setelah QA; boleh digabung dengan `items` di request yang sama):
 ```json
 { "status": "Selesai" }
 ```
 Staf → `403`. Backend menolak `400` jika masih ada item tanpa teknisi atau treatment yang belum `Sudah`, mengisi `tanggal_selesai` = hari ini (WIB), dan menulis baris Fee_Staf (BR-08).
 
-**d. Batalkan Selesai** (owner saja):
+**e. Batalkan Selesai** (owner saja):
 ```json
 { "status": "Proses" }
 ```
 `tanggal_selesai` dikosongkan dan baris Fee_Staf order itu dihapus.
 
 Balasan `200`: objek order lengkap seperti `GET /api/orders/:id`.
-Error: `400` validasi; `403` staf menyelesaikan order, mengubah order `Selesai`, membatalkan Selesai, atau mengubah `status_kerja` treatment orang lain; `404`.
+Error: `400` validasi; `403` staf menyelesaikan order, mengubah order `Selesai`, membatalkan Selesai, mengirim `id_teknisi`, melepas job orang lain, atau mengubah `status_kerja` treatment orang lain; `404`; `409` job sudah diambil orang lain.
 
 ### GET `/api/orders/:id/nota` · semua
 ```json
@@ -503,7 +512,7 @@ Di browser: `exportReport(from, to)` dari `src/lib/exportXlsx.js` mengunduh `Lap
 ## 9. Pengguna
 
 ### GET `/api/staff` · semua
-Pengguna **aktif** untuk dropdown teknisi/pengantar (staf tidak boleh memanggil `/api/users`). Tanpa no. HP.
+Pengguna **aktif** untuk dropdown pengantar dan dropdown teknisi milik owner (staf tidak boleh memanggil `/api/users`). Tanpa no. HP.
 ```json
 { "staff": [ { "id_pengguna": "USR-02", "nama": "Dimas", "peran": "staf" } ] }
 ```

@@ -286,7 +286,8 @@ const pelangganRingkas = (id) => {
   const p = db.pelanggan.find((x) => x.id_pelanggan === id);
   return p ? { id_pelanggan: p.id_pelanggan, nama: p.nama, no_hp: p.no_hp } : null;
 };
-function orderSummary(o) {
+const isJobSaya = (d, u) => !!d.id_teknisi && d.id_teknisi === u.id_pengguna && d.status_kerja !== 'Sudah';
+function orderSummary(o, u) {
   const items = db.detail.filter((d) => d.id_order === o.id_order);
   return {
     ...clone(o),
@@ -294,6 +295,8 @@ function orderSummary(o) {
     pelanggan: pelangganRingkas(o.id_pelanggan),
     jumlah_item: items.length,
     jumlah_sudah: items.filter((d) => d.status_kerja === 'Sudah').length,
+    jumlah_tersedia: items.filter((d) => !d.id_teknisi).length,
+    jumlah_job_saya: items.filter((d) => isJobSaya(d, u)).length,
     ringkasan_item: items.map((d) => layananById(d.id_layanan)?.nama_layanan).join(', '),
   };
 }
@@ -315,7 +318,7 @@ function orderDetail(o) {
 }
 const findOrder = (id) => db.order.find((o) => o.id_order === id) || fail(404, 'Order tidak ditemukan');
 
-export async function getOrders({ status, from, to, q, pengantar } = {}) {
+export async function getOrders({ status, from, to, q, pengantar, job } = {}) {
   await delay();
   const u = requireAuth();
   let list = db.order;
@@ -323,6 +326,10 @@ export async function getOrders({ status, from, to, q, pengantar } = {}) {
   if (from) list = list.filter((o) => o.tanggal_masuk >= from);
   if (to) list = list.filter((o) => o.tanggal_masuk <= to);
   if (pengantar === 'me') list = list.filter((o) => o.id_pengantar === u.id_pengguna);
+  if (job) {
+    const cocok = job === 'tersedia' ? (d) => !d.id_teknisi : job === 'saya' ? (d) => isJobSaya(d, u) : fail(400, 'Filter job harus tersedia atau saya');
+    list = list.filter((o) => o.status === 'Proses' && db.detail.some((d) => d.id_order === o.id_order && cocok(d)));
+  }
   if (q) {
     const s = String(q).trim().toLowerCase();
     const digits = s.replace(/\D/g, '');
@@ -336,7 +343,7 @@ export async function getOrders({ status, from, to, q, pengantar } = {}) {
     });
   }
   list = [...list].sort((a, b) => b.dibuat_pada.localeCompare(a.dibuat_pada) || b.id_order.localeCompare(a.id_order));
-  return { orders: list.map(orderSummary) };
+  return { orders: list.map((o) => orderSummary(o, u)) };
 }
 
 export async function getOrder(id) {
@@ -367,13 +374,13 @@ export async function createOrder(data) {
   const rows = items.map((it, i) => {
     const l = layananById(it.id_layanan);
     if (!l || !l.aktif) fail(400, `Layanan item ${i + 1} tidak valid`);
-    if (it.id_teknisi && !userById(it.id_teknisi)) fail(400, `Teknisi item ${i + 1} tidak valid`);
+    if (it.id_teknisi) fail(400, `Item ${i + 1}: teknisi tidak diisi saat input order, teknisi mengambil job sendiri`);
     const kunci = it.barang_ke ?? `#${i}`;
     if (!nomorBarang.has(kunci)) nomorBarang.set(kunci, nomorBarang.size + 1);
     return {
       id_barang: `${id_order}-B${nomorBarang.get(kunci)}`,
       id_detail: `${id_order}-${String(i + 1).padStart(2, '0')}`,
-      id_order, id_layanan: l.id_layanan, id_teknisi: it.id_teknisi || null,
+      id_order, id_layanan: l.id_layanan, id_teknisi: null,
       jenis_barang: String(it.jenis_barang ?? '').trim(),
       harga: l.harga, fee_teknisi: l.fee_teknisi, foto_key: '', status_kerja: 'Belum',
     };
@@ -415,12 +422,24 @@ export async function updateOrder(id, data) {
     for (const it of data.items) {
       const d = db.detail.find((x) => x.id_detail === it.id_detail && x.id_order === o.id_order);
       if (!d) fail(400, `Item ${it.id_detail} tidak ada di order ini`);
-      if (it.id_teknisi === undefined && it.status_kerja === undefined) fail(400, 'Item harus berisi id_teknisi atau status_kerja');
-      if (it.id_teknisi !== undefined) {
+      const aksi = [it.ambil === true, it.lepas === true, it.id_teknisi !== undefined].filter(Boolean).length;
+      if (aksi > 1) fail(400, 'Pilih salah satu: ambil, lepas, atau id_teknisi');
+      if (!aksi && it.status_kerja === undefined) fail(400, 'Item harus berisi ambil, lepas, id_teknisi, atau status_kerja');
+      let teknisi = d.id_teknisi || null;
+      if (it.ambil === true) {
+        if (teknisi && teknisi !== u.id_pengguna) fail(409, `Job sudah diambil ${namaUser(teknisi)}`);
+        teknisi = u.id_pengguna;
+      } else if (it.lepas === true) {
+        if (teknisi !== u.id_pengguna) fail(403, 'Hanya bisa melepas job milik sendiri');
+        if (d.status_kerja === 'Sudah') fail(400, 'Batalkan tanda sudah dikerjakan dulu sebelum melepas job');
+        teknisi = null;
+      } else if (it.id_teknisi !== undefined) {
+        if (!isOwner) fail(403, 'Hanya owner yang bisa menunjuk teknisi; ambil job lewat tombol Ambil');
         if (it.id_teknisi && !userById(it.id_teknisi)) fail(400, 'Teknisi tidak valid');
-        if ((it.id_teknisi || null) !== d.id_teknisi) d.status_kerja = 'Belum'; // BR-16: ganti teknisi = kerjakan ulang
-        d.id_teknisi = it.id_teknisi || null;
+        teknisi = it.id_teknisi || null;
       }
+      if (teknisi !== (d.id_teknisi || null)) d.status_kerja = 'Belum'; // BR-16: ganti teknisi = kerjakan ulang
+      d.id_teknisi = teknisi;
       if (it.status_kerja !== undefined) {
         if (!['Belum', 'Sudah'].includes(it.status_kerja)) fail(400, 'status_kerja harus Belum atau Sudah');
         if (!isOwner && d.id_teknisi !== u.id_pengguna) fail(403, 'Hanya teknisi treatment ini atau owner yang bisa mengubah status pengerjaannya');

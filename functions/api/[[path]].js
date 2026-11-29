@@ -451,8 +451,11 @@ function lookups(data) {
   };
 }
 
-/** BR-11: staf hanya melihat fee item yang ia kerjakan sendiri; owner melihat semua. */
-const canSeeFee = (viewer, id_teknisi) => viewer.peran === 'owner' || (!!id_teknisi && id_teknisi === viewer.id_pengguna);
+/**
+ * BR-11: staf hanya melihat fee item yang ia kerjakan sendiri; owner melihat semua.
+ * BR-17: fee treatment yang belum diambil siapa pun boleh dilihat semua (belum milik siapa-siapa).
+ */
+const canSeeFee = (viewer, id_teknisi) => viewer.peran === 'owner' || !id_teknisi || id_teknisi === viewer.id_pengguna;
 
 function itemView(d, { namaUser, layanan }, viewer) {
   const view = {
@@ -493,7 +496,7 @@ function orderCore(o, lk) {
 }
 
 /** Baris untuk daftar: pelanggan ringkas + ringkasan item. */
-function orderListView(o, details, lk) {
+function orderListView(o, details, lk, viewer) {
   const p = lk.pelanggan.get(o.id_pelanggan);
   const items = [...details].sort(byIdDetail);
   return {
@@ -501,6 +504,8 @@ function orderListView(o, details, lk) {
     pelanggan: { id_pelanggan: o.id_pelanggan, nama: p?.nama ?? '', no_hp: p?.no_hp ?? '' },
     jumlah_item: items.length,
     jumlah_sudah: items.filter((d) => statusKerja(d) === STATUS_KERJA.SUDAH).length,
+    jumlah_tersedia: items.filter((d) => !d.id_teknisi).length, // BR-17: belum diambil siapa pun
+    jumlah_job_saya: items.filter((d) => isJobSaya(d, viewer)).length, // milik viewer, belum dikerjakan
     ringkasan_item: items.map((d) => lk.layanan.get(d.id_layanan)?.nama_layanan ?? d.id_layanan).join(', '),
   };
 }
@@ -515,6 +520,13 @@ function orderDetailView(o, details, lk, viewer) {
     items: [...details].sort(byIdDetail).map((d) => itemView(d, lk, viewer)),
   };
 }
+
+/** BR-17: treatment milik viewer yang belum ditandai Sudah. */
+const isJobSaya = (d, viewer) => !!d.id_teknisi && d.id_teknisi === viewer.id_pengguna && statusKerja(d) !== STATUS_KERJA.SUDAH;
+const JOB_FILTER = {
+  tersedia: (d) => !d.id_teknisi,
+  saya: isJobSaya,
+};
 
 const detailsOf = (data, id_order) => data.Detail_Order.filter((d) => d.id_order === id_order);
 
@@ -546,6 +558,8 @@ function listOrders({ url, user, data }) {
   const kata = (q.get('q') ?? '').trim().toLowerCase();
   const hp = /^[\d\s+\-()]+$/.test(kata) ? phonePattern(kata) : null; // q berisi huruf = bukan no. HP
   const saya = q.get('pengantar') === 'me';
+  const job = q.get('job') || '';
+  if (job && !JOB_FILTER[job]) throw new HttpError(400, 'Filter job harus tersedia atau saya');
 
   const lk = lookups(data);
   const perOrder = new Map();
@@ -558,6 +572,8 @@ function listOrders({ url, user, data }) {
     if (status && o.status !== status) return false;
     if ((from || to) && !inRange(o.tanggal_masuk, from, to)) return false;
     if (saya && o.id_pengantar !== user.id_pengguna) return false;
+    // BR-17: job hanya ada di order Proses
+    if (job && (o.status !== STATUS.PROSES || !(perOrder.get(o.id_order) ?? []).some((d) => JOB_FILTER[job](d, user)))) return false;
     if (kata) {
       const p = lk.pelanggan.get(o.id_pelanggan);
       const cocok =
@@ -572,7 +588,7 @@ function listOrders({ url, user, data }) {
       (a, b) =>
         String(b.dibuat_pada).localeCompare(String(a.dibuat_pada)) || String(b.id_order).localeCompare(String(a.id_order)),
     )
-    .map((o) => orderListView(o, perOrder.get(o.id_order) ?? [], lk));
+    .map((o) => orderListView(o, perOrder.get(o.id_order) ?? [], lk, user));
   return json({ orders });
 }
 
@@ -602,6 +618,10 @@ async function createOrder({ request, env, user, data }) {
     if (String(jb ?? '').trim().length > MAX_JENIS_BARANG) {
       throw new HttpError(400, `Item ${i + 1}: jenis barang maksimal ${MAX_JENIS_BARANG} karakter`);
     }
+    // BR-17: teknisi tidak ditunjuk saat input; teknisi mengambil job sendiri dari daftar order.
+    if (it.id_teknisi !== undefined && it.id_teknisi !== null && it.id_teknisi !== '') {
+      throw new HttpError(400, `Item ${i + 1}: teknisi tidak diisi saat input order, teknisi mengambil job sendiri`);
+    }
   });
   const metode_bayar = validMetode(body.metode_bayar);
   if (body.ongkir !== undefined && body.ongkir !== null && !Number.isInteger(body.ongkir)) {
@@ -613,9 +633,6 @@ async function createOrder({ request, env, user, data }) {
     jenis_antar: body.jenis_antar,
     ongkir: body.ongkir,
     id_pengantar: body.id_pengantar,
-  });
-  calc.items.forEach((it, i) => {
-    if (it.id_teknisi) activeUserId(data.Pengguna, it.id_teknisi, `Teknisi item ${i + 1}`);
   });
   if (calc.id_pengantar) activeUserId(data.Pengguna, calc.id_pengantar, 'Pengantar');
 
@@ -640,7 +657,7 @@ async function createOrder({ request, env, user, data }) {
     id_detail: detailId(id_order, i + 1),
     id_order,
     id_layanan: it.id_layanan,
-    id_teknisi: it.id_teknisi,
+    id_teknisi: '',
     jenis_barang: it.jenis_barang,
     harga: it.harga,
     fee_teknisi: it.fee_teknisi,
@@ -746,16 +763,33 @@ async function updateOrder({ request, env, user, data, params }) {
     for (const it of body.items) {
       const d = it && typeof it.id_detail === 'string' ? myDetails.find((x) => x.id_detail === it.id_detail) : null;
       if (!d) throw new HttpError(400, 'Item bukan bagian dari order ini');
-      if (it.id_teknisi === undefined && it.status_kerja === undefined) {
-        throw new HttpError(400, 'Item harus berisi id_teknisi atau status_kerja');
+      const aksi = ['ambil', 'lepas', 'id_teknisi'].filter((k) => (k === 'id_teknisi' ? it[k] !== undefined : it[k] === true));
+      if (aksi.length > 1) throw new HttpError(400, 'Pilih salah satu: ambil, lepas, atau id_teknisi');
+      if (!aksi.length && it.status_kerja === undefined) {
+        throw new HttpError(400, 'Item harus berisi ambil, lepas, id_teknisi, atau status_kerja');
       }
       const v = {};
-      let teknisi = d.id_teknisi || '';
-      if (it.id_teknisi !== undefined) {
+      const lama = d.id_teknisi || '';
+      let teknisi = lama;
+      if (it.ambil === true) {
+        // BR-17: teknisi = akun yang login, bukan dipilih dari dropdown.
+        if (lama && lama !== user.id_pengguna) {
+          throw new HttpError(409, `Job sudah diambil ${data.Pengguna.find((u) => u.id_pengguna === lama)?.nama ?? lama}`);
+        }
+        teknisi = user.id_pengguna;
+      } else if (it.lepas === true) {
+        if (lama !== user.id_pengguna) throw new HttpError(403, 'Hanya bisa melepas job milik sendiri');
+        if (statusKerja(d) === STATUS_KERJA.SUDAH) throw new HttpError(400, 'Batalkan tanda sudah dikerjakan dulu sebelum melepas job');
+        teknisi = '';
+      } else if (it.id_teknisi !== undefined) {
+        // BR-17: menunjuk/memindahkan teknisi hanya owner.
+        if (!isOwner) throw new HttpError(403, 'Hanya owner yang bisa menunjuk teknisi; ambil job lewat tombol Ambil');
         teknisi = it.id_teknisi === null || it.id_teknisi === '' ? '' : activeUserId(data.Pengguna, it.id_teknisi, 'Teknisi');
+      }
+      if (teknisi !== lama) {
         v.id_teknisi = teknisi;
         // BR-16: ganti teknisi = pekerjaan dimulai ulang oleh orang baru.
-        if (teknisi !== (d.id_teknisi || '')) v.status_kerja = STATUS_KERJA.BELUM;
+        v.status_kerja = STATUS_KERJA.BELUM;
       }
       if (it.status_kerja !== undefined) {
         if (!Object.values(STATUS_KERJA).includes(it.status_kerja)) throw new HttpError(400, 'status_kerja harus Belum atau Sudah');
