@@ -206,6 +206,7 @@ export async function getServices({ all = false } = {}) {
   const list = all && u.peran === 'owner' ? db.layanan : db.layanan.filter((l) => l.aktif);
   return { services: clone(list) };
 }
+
 function validateService(data, partial) {
   if (!partial || 'nama_layanan' in data) {
     if (!String(data.nama_layanan ?? '').trim()) fail(400, 'Nama layanan wajib diisi');
@@ -217,27 +218,51 @@ function validateService(data, partial) {
     if (!Number.isInteger(data.fee_teknisi) || data.fee_teknisi < 0) fail(400, 'Fee teknisi harus angka bulat ≥ 0');
   }
 }
+
 export async function createService(data) {
   await delay();
   requireOwner();
   validateService(data, false);
+  const nama_layanan = data.nama_layanan.trim();
+  if (db.layanan.some((x) => x.nama_layanan.toLowerCase() === nama_layanan.toLowerCase())) {
+    fail(409, 'Nama layanan sudah dipakai');
+  }
+  const fee_teknisi = data.fee_teknisi ?? feeDefault(data.harga);
+  if (fee_teknisi > data.harga) {
+    fail(400, 'Fee teknisi tidak boleh melebihi harga');
+  }
   const l = {
     id_layanan: `LAY-${String(db.layanan.length + 1).padStart(3, '0')}`,
-    nama_layanan: data.nama_layanan.trim(),
+    nama_layanan,
     harga: data.harga,
-    fee_teknisi: data.fee_teknisi ?? feeDefault(data.harga),
+    fee_teknisi,
     aktif: data.aktif ?? true,
   };
   db.layanan.push(l);
   return clone(l);
 }
+
 export async function updateService(id, data) {
   await delay();
   requireOwner();
   const l = layananById(id);
   if (!l) fail(404, 'Layanan tidak ditemukan');
   validateService(data, true);
-  for (const k of ['nama_layanan', 'harga', 'fee_teknisi', 'aktif']) if (k in data) l[k] = data[k];
+  if ('nama_layanan' in data) {
+    const namaTrim = data.nama_layanan.trim();
+    if (db.layanan.some((x) => x.id_layanan !== id && x.nama_layanan.toLowerCase() === namaTrim.toLowerCase())) {
+      fail(409, 'Nama layanan sudah dipakai');
+    }
+    l.nama_layanan = namaTrim;
+  }
+  const nextHarga = 'harga' in data ? data.harga : l.harga;
+  const nextFee = 'fee_teknisi' in data && data.fee_teknisi !== null ? data.fee_teknisi : l.fee_teknisi;
+  if (nextFee > nextHarga) {
+    fail(400, 'Fee teknisi tidak boleh melebihi harga');
+  }
+  for (const k of ['harga', 'fee_teknisi', 'aktif']) {
+    if (k in data) l[k] = data[k];
+  }
   return clone(l);
 }
 
