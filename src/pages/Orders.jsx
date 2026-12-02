@@ -20,11 +20,12 @@ export default function Orders() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [orders, setOrders] = useState(null);
+  const [memuat, setMemuat] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     let batal = false;
-    setOrders(null);
+    setMemuat(true);
     setError('');
     const t = setTimeout(
       async () => {
@@ -34,6 +35,8 @@ export default function Orders() {
           if (!batal) setOrders(r.orders);
         } catch (e) {
           if (!batal) setError(e.message);
+        } finally {
+          if (!batal) setMemuat(false);
         }
       },
       q ? 350 : 0
@@ -43,6 +46,10 @@ export default function Orders() {
       clearTimeout(t);
     };
   }, [tab, q, from, to]);
+
+  // Daftar lama tetap tampil saat filter berganti supaya layar tidak berkedip;
+  // spinner hanya muncul pada pemuatan pertama.
+  const tampilMemuat = memuat && orders === null;
 
   return (
     <div className="space-y-4">
@@ -76,13 +83,13 @@ export default function Orders() {
       </div>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
-      {!orders && !error && (
+      {tampilMemuat && (
         <div className="flex justify-center py-8 text-blue-600">
           <Spinner className="h-7 w-7" />
         </div>
       )}
-      {orders?.length === 0 && <p className="py-8 text-center text-slate-500">Tidak ada order.</p>}
-      <ul className="space-y-2">
+      {orders?.length === 0 && !tampilMemuat && <p className="py-8 text-center text-slate-500">Tidak ada order.</p>}
+      <ul className={`space-y-2 transition-opacity ${memuat && orders ? 'opacity-60' : ''}`}>
         {orders?.map((o) => (
           <li key={o.id_order}>
             <Link to={`/orders/${o.id_order}`} className="block">

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
-import { getMe, login as apiLogin, logout as apiLogout } from './api.js';
+import { clearCache, getMe, login as apiLogin, logout as apiLogout } from './api.js';
 import Spinner from '../components/ui/Spinner.jsx';
 
 const AuthContext = createContext(null);
@@ -22,8 +22,12 @@ export function AuthProvider({ children }) {
   }, []);
 
   // Sesi habis di tengah pemakaian (401 dari endpoint mana pun) → kembali ke login.
+  // Cache GET ikut dikosongkan supaya data pengguna lama tidak tampil ke pengguna berikutnya.
   useEffect(() => {
-    const onExpired = () => setUser(null);
+    const onExpired = () => {
+      clearCache();
+      setUser(null);
+    };
     window.addEventListener('patula:unauthorized', onExpired);
     return () => window.removeEventListener('patula:unauthorized', onExpired);
   }, []);
@@ -39,6 +43,7 @@ export function AuthProvider({ children }) {
     try {
       await apiLogout();
     } finally {
+      clearCache();
       setUser(null);
     }
   }, []);

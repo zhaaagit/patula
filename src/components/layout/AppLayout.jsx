@@ -5,6 +5,7 @@ import { useToast } from '../ui/Toast.jsx';
 import Spinner from '../ui/Spinner.jsx';
 import Icon from './Icon.jsx';
 import { NAV_MENU, NAV_UTAMA, untukPeran } from './nav.js';
+import { prefetch } from './prefetch.js';
 
 const sidebarLink = ({ isActive }) =>
   `flex min-h-[44px] items-center gap-3 rounded-lg px-3 text-sm font-medium ${
@@ -15,6 +16,13 @@ const bottomLink = ({ isActive }) =>
   `flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium ${
     isActive ? 'text-blue-700' : 'text-slate-500'
   }`;
+
+// Mulai unduh chunk/data halaman begitu menu disentuh, supaya klik terasa instan.
+const siapkan = (to) => ({
+  onMouseEnter: () => prefetch(to),
+  onFocus: () => prefetch(to),
+  onTouchStart: () => prefetch(to),
+});
 
 export function useLogout() {
   const { logout } = useAuth();
@@ -48,7 +56,7 @@ export default function AppLayout() {
         <div className="px-3 py-3 text-lg font-bold text-blue-700">Patula.co</div>
         <nav className="flex flex-1 flex-col gap-1" aria-label="Navigasi utama">
           {[...utama, ...menu].map((i) => (
-            <NavLink key={i.to} to={i.to} className={sidebarLink}>
+            <NavLink key={i.to} to={i.to} className={sidebarLink} {...siapkan(i.to)}>
               <Icon name={i.icon} className="h-5 w-5" />
               {i.label}
             </NavLink>
@@ -79,7 +87,7 @@ export default function AppLayout() {
         aria-label="Navigasi utama"
       >
         {utama.map((i) => (
-          <NavLink key={i.to} to={i.to} className={bottomLink}>
+          <NavLink key={i.to} to={i.to} className={bottomLink} {...siapkan(i.to)}>
             <Icon name={i.icon} />
             {i.label}
           </NavLink>
