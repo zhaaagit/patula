@@ -53,7 +53,7 @@ localStorage.setItem('patula_mock_user', 'none')   // belum login → 401
 | `createService(data)` / `updateService(id, data)` | `POST /api/services` / `PATCH /api/services/:id` |
 | `searchCustomers(q)` / `createCustomer(data)` | `GET` / `POST /api/customers` |
 | `getOrders(filter)` / `getOrder(id)` | `GET /api/orders` / `GET /api/orders/:id` |
-| `createOrder(data)` / `updateOrder(id, data)` | `POST /api/orders` / `PATCH /api/orders/:id` |
+| `createOrder(data)` / `updateOrder(id, data)` / `deleteOrder(id)` | `POST` / `PATCH` / `DELETE /api/orders/:id` |
 | `getNota(id)` | `GET /api/orders/:id/nota` |
 | `uploadFoto(idOrder, idDetail, file)` | `POST /api/upload` |
 | `fotoUrl(foto_key)` | URL `GET /api/foto/:key` untuk `<img src>` |
@@ -340,6 +340,21 @@ Staf → `403`. Backend menolak `400` jika masih ada item tanpa teknisi atau tre
 
 Balasan `200`: objek order lengkap seperti `GET /api/orders/:id`.
 Error: `400` validasi; `403` staf menyelesaikan order, mengubah order `Selesai`, membatalkan Selesai, mengirim `id_teknisi`, melepas job orang lain, atau mengubah `status_kerja` treatment orang lain; `404`; `409` job sudah diambil orang lain.
+
+### DELETE `/api/orders/:id` · owner
+Menghapus order yang salah input. Tanpa body.
+
+```json
+{ "ok": true, "id_order": "PTL-261119-003" }
+```
+
+Yang dihapus dalam **satu** tulis: baris `Order`, semua baris `Detail_Order` order itu, dan semua baris `Fee_Staf` order itu. Foto di R2 dihapus setelahnya (best-effort; kegagalan hapus foto tidak membatalkan penghapusan order).
+
+Error:
+- `400 { "error": "Batalkan status Selesai dulu sebelum menghapus order" }` — order `Selesai` harus dibatalkan lewat `PATCH { "status": "Proses" }` lebih dulu, supaya angka laporan historis tidak berubah tanpa sengaja.
+- `403` staf; `404` order tidak ada.
+
+**Nomor nota:** `nextId` memakai nomor terbesar yang masih ada + 1, jadi menghapus order di tengah hari tidak membuat nomor berikutnya bentrok. Namun bila order **terakhir** hari itu dihapus, nomornya bisa dipakai lagi oleh order baru (tidak ada baris yang menyimpan nomor terpakai). Karena itu nota lama yang sudah dikirim ke pelanggan sebaiknya tidak dihapus.
 
 ### GET `/api/orders/:id/nota` · semua
 ```json

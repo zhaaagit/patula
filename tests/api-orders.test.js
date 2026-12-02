@@ -552,3 +552,72 @@ describe('PATCH /api/orders/:id', () => {
     expect((await call('PATCH', `orders/${id}`, { as: null, body: { metode_bayar: 'Cash' } })).status).toBe(401);
   });
 });
+
+describe('DELETE /api/orders/:id', () => {
+  let id;
+  beforeEach(async () => {
+    id = (await call('POST', 'orders', { body: orderBody() })).body.id_order;
+    calls.batchGet = 0;
+    calls.batchWrite = [];
+  });
+
+  it('owner menghapus order Proses: Order + Detail_Order + Fee_Staf order itu hilang (1 tulis)', async () => {
+    // Order lain + fee-nya harus tetap utuh.
+    const lain = (await call('POST', 'orders', { body: orderBody({ id_pelanggan: 'PLG-0002' }) })).body.id_order;
+    store.Fee_Staf.push({ id_fee: 'FEE-LAIN-01', id_order: lain, id_pengguna: 'USR-02', jenis: 'fee', nominal: 500, tanggal: today });
+    store.Fee_Staf.unshift({ id_fee: `FEE-${id}-99`, id_order: id, id_pengguna: 'USR-02', jenis: 'fee', nominal: 900, tanggal: today });
+    calls.batchGet = 0;
+    calls.batchWrite = [];
+
+    const r = await call('DELETE', `orders/${id}`, { as: 'owner' });
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({ ok: true, id_order: id });
+    expect(calls.batchGet).toBe(1); // NFR-04: satu baca per request
+    expect(calls.batchWrite).toHaveLength(1);
+
+    expect(store.Order.map((o) => o.id_order)).toEqual([lain]);
+    expect(store.Detail_Order.filter((d) => d.id_order === id)).toHaveLength(0);
+    expect(store.Detail_Order.filter((d) => d.id_order === lain)).toHaveLength(2);
+    expect(store.Fee_Staf.map((f) => f.id_fee)).toEqual(['FEE-LAIN-01']);
+  });
+
+  it('order Selesai ditolak 400 dan tidak ada yang terhapus (batalkan Selesai dulu)', async () => {
+    await call('PATCH', `orders/${id}`, {
+      as: 'owner',
+      body: {
+        items: [
+          { id_detail: `${id}-01`, id_teknisi: 'USR-02', status_kerja: 'Sudah' },
+          { id_detail: `${id}-02`, id_teknisi: 'USR-03', status_kerja: 'Sudah' },
+        ],
+      },
+    });
+    expect((await call('PATCH', `orders/${id}`, { as: 'owner', body: { status: 'Selesai' } })).status).toBe(200);
+    calls.batchWrite = [];
+
+    const r = await call('DELETE', `orders/${id}`, { as: 'owner' });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/Batalkan status Selesai/);
+    expect(calls.batchWrite).toHaveLength(0);
+    expect(store.Order).toHaveLength(1);
+    expect(store.Detail_Order).toHaveLength(2);
+    expect(store.Fee_Staf.length).toBeGreaterThan(0);
+  });
+
+  it('staf 403, tanpa sesi 401, order tidak ada 404', async () => {
+    expect((await call('DELETE', `orders/${id}`)).status).toBe(403);
+    expect((await call('DELETE', `orders/${id}`, { as: 'staf2' })).status).toBe(403);
+    expect((await call('DELETE', `orders/${id}`, { as: null })).status).toBe(401);
+    expect((await call('DELETE', 'orders/PTL-000000-999', { as: 'owner' })).status).toBe(404);
+    expect(store.Order).toHaveLength(1); // tidak ada yang terhapus
+  });
+
+  it('nomor nota berikutnya tidak bentrok dengan order lain yang masih ada', async () => {
+    // 001 dan 002 ada; hapus 001 → order baru memakai 003 (max+1), bukan 001.
+    const kedua = (await call('POST', 'orders', { body: orderBody({ id_pelanggan: 'PLG-0002' }) })).body.id_order;
+    expect(kedua).not.toBe(id);
+    await call('DELETE', `orders/${id}`, { as: 'owner' });
+    const baru = (await call('POST', 'orders', { body: orderBody() })).body.id_order;
+    expect([id, kedua]).not.toContain(baru);
+    expect(store.Order.map((o) => o.id_order).sort()).toEqual([kedua, baru].sort());
+  });
+});

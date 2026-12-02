@@ -53,7 +53,7 @@ Hanya ada **dua peran login**. Tidak ada peran kurir terpisah: antar-jemput dike
 | Lihat dashboard, laba, laporan, ekspor | ✗ | ✓ |
 | Kelola layanan & harga | ✗ | ✓ |
 | Kelola pengguna | ✗ | ✓ |
-| Edit / hapus order yang sudah Selesai | ✗ | ✓ |
+| Edit / hapus order | ✗ | ✓ (hapus hanya order `Proses`) |
 
 **Pelanggan** tidak login. Pelanggan hanya menerima nota lewat WhatsApp.
 
@@ -174,6 +174,7 @@ Prioritas: **P0** = wajib untuk demo Tahap 4 · **P1** = penting, dikerjakan jik
 - [ ] Tab "Job tersedia" menampilkan order `Proses` yang masih punya treatment tanpa teknisi; tab "Job saya" menampilkan order `Proses` yang punya treatment milik pengguna login yang belum `Sudah` (BR-17).
 - [ ] Di detail order, treatment tanpa teknisi punya tombol **Ambil job**; teknisi pemilik job punya tombol **Lepas job** selama belum dikerjakan. Jika job keburu diambil orang lain, sistem menolak dan menyebut namanya.
 - [ ] Detail order menampilkan item, foto, teknisi, status pengerjaan tiap treatment, total, dan tombol Kirim Nota / Tandai Selesai (owner).
+- [ ] **Owner bisa menghapus order salah input** (P1): tombol Hapus Order di halaman detail, dengan konfirmasi ketik nomor nota. Baris Order, Detail_Order, dan Fee_Staf order itu ikut terhapus. Hanya untuk order `Proses`; order `Selesai` harus dibatalkan dulu (F-08).
 
 ### F-08 Tandai order Selesai · P0
 - [ ] Teknisi menandai treatment yang ia kerjakan "sudah dikerjakan" (BR-16); staf tidak bisa menandai treatment orang lain.
@@ -332,6 +333,7 @@ Semua endpoint di bawah `/api`, format JSON, butuh cookie sesi kecuali login. Pe
 | GET | `/api/orders/:id` | semua | Detail order + item |
 | POST | `/api/orders` | semua | Buat order (lihat contoh di bawah) |
 | PATCH | `/api/orders/:id` | semua | Ambil/lepas job (`ambil`/`lepas`, BR-17), tunjuk teknisi (`id_teknisi`, **owner saja**), pengantar, dan `status_kerja` treatment selama `Proses` (staf: treatment miliknya); `{status:"Selesai"}` untuk menyelesaikan (**owner saja**, BR-16) |
+| DELETE | `/api/orders/:id` | owner | Hapus order salah input (hanya status `Proses`; `Selesai` → 400). Baris Order + Detail_Order + Fee_Staf order itu dihapus |
 | GET | `/api/orders/:id/nota` | semua | `{text, wa_url}` sesuai Lampiran B |
 | POST | `/api/upload?order=&detail=` | semua | Body gambar (multipart) → simpan ke R2 → `{foto_key}` |
 | GET | `/api/foto/:key` | semua | Stream foto dari R2 |

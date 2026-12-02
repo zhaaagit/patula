@@ -150,6 +150,9 @@ export const createOrder = (data) =>
   MOCK ? mock('createOrder', data) : write('POST', 'orders', data);
 export const updateOrder = (id, data) =>
   MOCK ? mock('updateOrder', id, data) : write('PATCH', `orders/${encodeURIComponent(id)}`, data);
+/** Hapus order salah input (owner saja, hanya order Proses). */
+export const deleteOrder = (id) =>
+  MOCK ? mock('deleteOrder', id) : write('DELETE', `orders/${encodeURIComponent(id)}`);
 export const getNota = (id) =>
   MOCK ? mock('getNota', id) : get(`orders/${encodeURIComponent(id)}/nota`, TTL.sedang);
 

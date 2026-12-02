@@ -841,6 +841,43 @@ async function updateOrder({ request, env, user, data, params }) {
   return json(orderDetailView({ ...order, ...orderValues }, mergedDetails, lookups(data), user));
 }
 
+/**
+ * DELETE /api/orders/:id — owner menghapus order yang salah input.
+ * Hanya order `Proses`: order Selesai harus dibatalkan dulu (supaya angka laporan historis
+ * tidak berubah tanpa sengaja, dan baris Fee_Staf ikut terhapus lewat alur Batalkan Selesai).
+ * Satu tulis: Order + Detail_Order + Fee_Staf order itu (batchWrite mengirim remove dari
+ * baris terbawah). Foto R2 dihapus setelahnya, best-effort: kalau gagal, order tetap terhapus.
+ */
+async function deleteOrder({ env, params, data }) {
+  const order = findOrder(data, params.id);
+  if (order.status === STATUS.SELESAI) {
+    throw new HttpError(400, 'Batalkan status Selesai dulu sebelum menghapus order');
+  }
+  const details = detailsOf(data, order.id_order);
+  const fees = data.Fee_Staf.filter((f) => f.id_order === order.id_order);
+
+  await batchWrite(env, {
+    remove: [
+      ...fees.map((f) => ({ sheet: 'Fee_Staf', row: f._row })),
+      ...details.map((d) => ({ sheet: 'Detail_Order', row: d._row })),
+      { sheet: 'Order', row: order._row },
+    ],
+  });
+  reportCache.clear();
+
+  // Foto milik order ini tidak dipakai lagi. Kegagalan hapus tidak membatalkan penghapusan order.
+  if (env.FOTO) {
+    await Promise.all(
+      details
+        .map((d) => d.foto_key)
+        .filter(Boolean)
+        .map((key) => env.FOTO.delete(key).catch(() => {})),
+    );
+  }
+
+  return json({ ok: true, id_order: order.id_order });
+}
+
 // ---------------------------------------------------------------------------
 // Pengeluaran, fee saya, laporan (PRD F-09 s.d. F-12)
 // ---------------------------------------------------------------------------
@@ -1055,6 +1092,7 @@ const routes = [
   ['POST', 'orders', requireAuth(createOrder, { sheets: ORDER_SHEETS })],
   ['GET', 'orders/:id', requireAuth(getOrder, { sheets: ORDER_SHEETS })],
   ['PATCH', 'orders/:id', requireAuth(updateOrder, { sheets: [...ORDER_SHEETS, 'Fee_Staf'] })],
+  ['DELETE', 'orders/:id', requireRole('owner', deleteOrder, { sheets: ['Order', 'Detail_Order', 'Fee_Staf'] })],
   ['GET', 'orders/:id/nota', requireAuth(getNota, { sheets: ORDER_SHEETS })],
 
   ['POST', 'upload', requireAuth(uploadFoto, { sheets: ['Order', 'Detail_Order'] })],

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useParams } from 'react-router-dom';
-import { fotoUrl, getNota, getOrder, getStaff, updateOrder } from '../lib/api.js';
+import { useNavigate, useParams } from 'react-router-dom';
+import { deleteOrder, fotoUrl, getNota, getOrder, getStaff, updateOrder } from '../lib/api.js';
 import { useAuth } from '../lib/auth.jsx';
 import { formatRupiah, formatTanggal, LABEL_JENIS_ANTAR } from '../lib/format.js';
 import { Button, Card, Select, Spinner, useToast } from '../components/ui/index.js';
@@ -11,6 +11,7 @@ export default function OrderDetail() {
   const { id } = useParams();
   const { user } = useAuth();
   const toast = useToast();
+  const navigate = useNavigate();
   const [order, setOrder] = useState(null);
   const [staff, setStaff] = useState([]);
   const [error, setError] = useState('');
@@ -119,6 +120,29 @@ export default function OrderDetail() {
     jalankan('status', async () => {
       setOrder(await updateOrder(order.id_order, { status }));
       toast.sukses(status === 'Selesai' ? 'Order ditandai selesai' : 'Status dikembalikan ke Proses');
+    });
+  };
+
+  // Hapus order salah input: owner saja, hanya order Proses (order Selesai harus dibatalkan dulu).
+  const hapusOrder = () => {
+    const jumlah = order.items.length;
+    if (
+      !window.confirm(
+        `Hapus order ${order.id_order} (${jumlah} treatment) secara permanen?\nData order dan baris fee-nya ikut terhapus dan tidak bisa dikembalikan dari aplikasi.`,
+      )
+    ) {
+      return;
+    }
+    const ketik = window.prompt(`Ketik nomor nota ${order.id_order} untuk konfirmasi hapus:`);
+    if (ketik === null) return;
+    if (ketik.trim() !== order.id_order) {
+      toast.error('Nomor nota tidak cocok, order tidak dihapus');
+      return;
+    }
+    jalankan('hapus', async () => {
+      await deleteOrder(order.id_order);
+      toast.sukses(`Order ${order.id_order} dihapus`);
+      navigate('/orders', { replace: true });
     });
   };
 
@@ -311,6 +335,17 @@ export default function OrderDetail() {
         {selesai && isOwner && (
           <Button block variant="danger" loading={sibuk === 'status'} onClick={() => ubahStatus('Proses')}>
             Batalkan Selesai
+          </Button>
+        )}
+        {!selesai && isOwner && (
+          <Button
+            block
+            variant="danger"
+            loading={sibuk === 'hapus'}
+            disabled={!!sibuk}
+            onClick={hapusOrder}
+          >
+            Hapus Order
           </Button>
         )}
       </div>

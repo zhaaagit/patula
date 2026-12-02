@@ -495,6 +495,18 @@ export async function updateOrder(id, data) {
   return orderDetail(o);
 }
 
+/** Hapus order salah input (owner saja, hanya order Proses) — sama dengan DELETE /api/orders/:id. */
+export async function deleteOrder(id) {
+  await delay();
+  requireOwner();
+  const o = findOrder(id);
+  if (o.status === 'Selesai') fail(400, 'Batalkan status Selesai dulu sebelum menghapus order');
+  db.order = db.order.filter((x) => x.id_order !== o.id_order);
+  db.detail = db.detail.filter((x) => x.id_order !== o.id_order);
+  db.fee = db.fee.filter((x) => x.id_order !== o.id_order);
+  return { ok: true, id_order: o.id_order };
+}
+
 function notaFor(o) {
   const p = db.pelanggan.find((x) => x.id_pelanggan === o.id_pelanggan);
   const items = db.detail.filter((d) => d.id_order === o.id_order);
