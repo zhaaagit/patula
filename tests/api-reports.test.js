@@ -110,7 +110,7 @@ describe('GET /api/reports', () => {
     expect(hit.body.ringkasan.total_pengeluaran).toBe(90000);
     expect(calls.batchGet).toEqual([['Pengguna']]); // hanya cek sesi
 
-    await call('POST', 'expenses', { as: 'staf1', body: { kategori: 'Peralatan', nominal: 10000, tanggal: '2026-11-20' } });
+    await call('POST', 'expenses', { body: { kategori: 'Peralatan', nominal: 10000, tanggal: '2026-11-20' } });
     const fresh = await call('GET', `reports?${Q}`);
     expect(fresh.body.ringkasan.total_pengeluaran).toBe(100000);
   });
@@ -141,19 +141,22 @@ describe('GET /api/reports/export', () => {
 });
 
 describe('/api/expenses', () => {
-  it('staf hanya melihat miliknya, owner semua', async () => {
-    const staf = await call('GET', `expenses?${Q}`, { as: 'staf1' });
-    expect(staf.body.expenses.map((e) => e.id_pengeluaran)).toEqual(['EXP-261106-001']);
-    expect(staf.body.expenses[0].nama_pencatat).toBe('Dimas');
+  it('owner melihat semua pengeluaran', async () => {
     const owner = await call('GET', `expenses?${Q}`);
     expect(owner.body.expenses.map((e) => e.id_pengeluaran)).toEqual(['EXP-261106-001', 'EXP-261105-001']);
     expect(owner.body.kategori).toHaveLength(7);
   });
 
+  it('staf 403 (menu pengeluaran khusus owner), tanpa sesi 401', async () => {
+    expect((await call('GET', `expenses?${Q}`, { as: 'staf1' })).status).toBe(403);
+    expect((await call('POST', 'expenses', { as: 'staf2', body: { kategori: 'Gaji', nominal: 5000 } })).status).toBe(403);
+    expect((await call('GET', 'expenses', { as: null })).status).toBe(401);
+  });
+
   it('POST valid → 201, id urut per hari, tanggal default hari ini', async () => {
-    const r = await call('POST', 'expenses', { as: 'staf2', body: { kategori: 'Gaji', nominal: 5000, keterangan: ' kas ' } });
+    const r = await call('POST', 'expenses', { body: { kategori: 'Gaji', nominal: 5000, keterangan: ' kas ' } });
     expect(r.status).toBe(201);
-    expect(r.body).toMatchObject({ kategori: 'Gaji', nominal: 5000, keterangan: 'kas', id_pencatat: 'USR-03', nama_pencatat: 'Sari' });
+    expect(r.body).toMatchObject({ kategori: 'Gaji', nominal: 5000, keterangan: 'kas', id_pencatat: 'USR-01', nama_pencatat: 'Rina' });
     expect(r.body.id_pengeluaran).toMatch(/^EXP-\d{6}-001$/);
     expect(calls.append).toEqual(['Pengeluaran']);
   });
@@ -173,6 +176,7 @@ describe('/api/expenses', () => {
 
   it('tanpa sesi 401', async () => {
     expect((await call('GET', 'expenses', { as: null })).status).toBe(401);
+    expect((await call('POST', 'expenses', { as: null, body: { kategori: 'Sewa', nominal: 1000 } })).status).toBe(401);
   });
 });
 

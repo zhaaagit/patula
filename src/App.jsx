@@ -47,18 +47,18 @@ export default function App() {
               <Route path="/orders" element={<Orders />} />
               <Route path="/orders/baru" element={<OrderNew />} />
               <Route path="/orders/:id" element={<OrderDetail />} />
-              <Route path="/expenses" element={<Expenses />} />
               <Route path="/fees" element={<MyFees />} />
               <Route path="/menu" element={<Menu />} />
               <Route element={<RequireRole role="owner" />}>
+                <Route path="/expenses" element={<Expenses />} />
                 <Route
-                path="/dashboard"
-                element={
-                  <Suspense fallback={<MemuatHalaman />}>
-                    <Dashboard />
-                  </Suspense>
-                }
-              />
+                  path="/dashboard"
+                  element={
+                    <Suspense fallback={<MemuatHalaman />}>
+                      <Dashboard />
+                    </Suspense>
+                  }
+                />
                 <Route path="/services" element={<Services />} />
                 <Route path="/users" element={<Users />} />
               </Route>

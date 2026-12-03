@@ -558,14 +558,14 @@ export async function uploadFoto(idOrder, idDetail, file) {
   return { foto_key: target.foto_key, id_detail: target.id_detail };
 }
 
-// ---------- Pengeluaran ----------
+// ---------- Pengeluaran (owner) ----------
 export async function getExpenses(filter = {}) {
   await delay();
-  const u = requireAuth();
+  requireOwner();
   const { from, to } = range(filter);
-  let list = db.pengeluaran.filter((e) => inRange(e.tanggal, from, to));
-  if (u.peran !== 'owner') list = list.filter((e) => e.id_pencatat === u.id_pengguna);
-  list = [...list].sort((a, b) => b.tanggal.localeCompare(a.tanggal) || b.id_pengeluaran.localeCompare(a.id_pengeluaran));
+  const list = db.pengeluaran
+    .filter((e) => inRange(e.tanggal, from, to))
+    .sort((a, b) => b.tanggal.localeCompare(a.tanggal) || b.id_pengeluaran.localeCompare(a.id_pengeluaran));
   return {
     from, to,
     kategori: [...KATEGORI],
@@ -574,7 +574,7 @@ export async function getExpenses(filter = {}) {
 }
 export async function createExpense(data) {
   await delay();
-  const u = requireAuth();
+  const u = requireOwner();
   const tanggal = data?.tanggal || todayYmd();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) fail(400, 'Tanggal tidak valid');
   if (!KATEGORI.includes(data?.kategori)) fail(400, 'Kategori tidak valid');

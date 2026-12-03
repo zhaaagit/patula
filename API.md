@@ -57,7 +57,7 @@ localStorage.setItem('patula_mock_user', 'none')   // belum login → 401
 | `getNota(id)` | `GET /api/orders/:id/nota` |
 | `uploadFoto(idOrder, idDetail, file)` | `POST /api/upload` |
 | `fotoUrl(foto_key)` | URL `GET /api/foto/:key` untuk `<img src>` |
-| `getExpenses(filter)` / `createExpense(data)` | `GET` / `POST /api/expenses` |
+| `getExpenses(filter)` / `createExpense(data)` | `GET` / `POST /api/expenses` (owner) |
 | `getMyFees(filter)` | `GET /api/fees/me` |
 | `getReports(filter)` | `GET /api/reports` |
 | `getReportExport(filter)` | `GET /api/reports/export` (dipakai oleh `exportReport()` di `src/lib/exportXlsx.js`, Tahap 8) |
@@ -387,8 +387,8 @@ Contoh: `GET /api/foto/orders/PTL-261119-003/PTL-261119-003-01.jpg`. Balasan bin
 
 Kategori tetap (F-09): `Bahan & sabun`, `Peralatan`, `Listrik & air`, `Sewa`, `Gaji`, `Transport`, `Lain-lain`.
 
-### GET `/api/expenses?from=&to=` · semua
-Staf hanya mendapat pengeluaran yang ia catat sendiri; owner mendapat semua. Default periode bulan ini. Urutan: tanggal terbaru di atas.
+### GET `/api/expenses?from=&to=` · owner
+Owner mendapat semua pengeluaran (menu ini khusus owner). Default periode bulan ini. Urutan: tanggal terbaru di atas.
 ```json
 {
   "from": "2026-11-01",
@@ -409,12 +409,12 @@ Staf hanya mendapat pengeluaran yang ia catat sendiri; owner mendapat semua. Def
 }
 ```
 
-### POST `/api/expenses` · semua
+### POST `/api/expenses` · owner
 `tanggal` opsional (default hari ini WIB); `keterangan` opsional.
 ```json
 { "tanggal": "2026-11-19", "kategori": "Bahan & sabun", "nominal": 85000, "keterangan": "Sabun cuci sepatu 2 botol" }
 ```
-Balasan `201`: objek pengeluaran (bentuk sama dengan item di daftar). Error `400`: kategori di luar daftar, nominal bukan integer > 0, tanggal tidak valid.
+Balasan `201`: objek pengeluaran (bentuk sama dengan item di daftar). Error `400`: kategori di luar daftar, nominal bukan integer > 0, tanggal tidak valid; `403` staf.
 
 ---
 

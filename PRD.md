@@ -10,7 +10,7 @@ Patula.co adalah usaha jasa cuci dan perawatan sepatu, tas, topi, sandal, dan he
 
 - mencatat order (satu nota, banyak item) beserta foto barang,
 - mengirim nota ke pelanggan lewat WhatsApp,
-- mencatat pengeluaran,
+- mencatat pengeluaran (khusus owner),
 - menghitung otomatis fee teknisi, ongkir pengantar, pendapatan, dan laba.
 
 **Prinsip utama:** staf cukup input order sekali; semua rekap dihitung sistem.
@@ -47,7 +47,7 @@ Hanya ada **dua peran login**. Tidak ada peran kurir terpisah: antar-jemput dike
 | Tunjuk / pindahkan teknisi suatu treatment (BR-17) | ✗ | ✓ |
 | Tandai treatment **yang ia kerjakan** sudah dikerjakan (BR-16) | ✓ | ✓ (semua treatment) |
 | Cek hasil (QA), kembalikan treatment untuk dikerjakan ulang, tandai order Selesai | ✗ | ✓ |
-| Catat pengeluaran | ✓ | ✓ |
+| Catat pengeluaran | ✗ | ✓ |
 | Lihat fee & ongkir **milik sendiri** | ✓ | ✓ |
 | Lihat fee & ongkir **semua orang** | ✗ | ✓ |
 | Lihat dashboard, laba, laporan, ekspor | ✗ | ✓ |
@@ -190,7 +190,7 @@ Prioritas: **P0** = wajib untuk demo Tahap 4 · **P1** = penting, dikerjakan jik
 - [ ] Form: tanggal (default hari ini), kategori, nominal, keterangan.
 - [ ] Kategori awal: Bahan & sabun, Peralatan, Listrik & air, Sewa, Gaji, Transport, Lain-lain (bisa ditambah owner, P1).
 - [ ] Nominal wajib angka > 0.
-- [ ] Staf melihat pengeluaran yang ia catat sendiri; owner melihat semua.
+- [ ] **Hanya owner** yang bisa membuka menu, halaman, dan endpoint pengeluaran; staf mendapat `403`.
 
 ### F-10 Fee & ongkir saya · P0
 - [ ] Menampilkan total fee dan total ongkir pengguna yang login untuk periode terpilih (default bulan ini), plus rinciannya per order.
@@ -337,7 +337,7 @@ Semua endpoint di bawah `/api`, format JSON, butuh cookie sesi kecuali login. Pe
 | GET | `/api/orders/:id/nota` | semua | `{text, wa_url}` sesuai Lampiran B |
 | POST | `/api/upload?order=&detail=` | semua | Body gambar (multipart) → simpan ke R2 → `{foto_key}` |
 | GET | `/api/foto/:key` | semua | Stream foto dari R2 |
-| GET / POST | `/api/expenses` | semua | Daftar (staf: miliknya saja) / tambah pengeluaran |
+| GET / POST | `/api/expenses` | owner | Daftar / tambah pengeluaran |
 | GET | `/api/fees/me?from=&to=` | semua | Fee & ongkir pengguna yang login |
 | GET | `/api/reports?from=&to=` | owner | Ringkasan dashboard (F-11) |
 | GET | `/api/reports/export?from=&to=` | owner | Data laporan (JSON) untuk sheet Ringkasan, Order, Pengeluaran, Fee; file `.xlsx` dibuat di browser (F-12) |
@@ -386,13 +386,13 @@ Balasan `201`:
 | Order (daftar) | semua | Tab Proses / Job tersedia / Job saya / Selesai / Antar-jemput saya, kolom cari, tombol **+ Order Baru** mengambang |
 | Order Baru | semua | Pilih/tambah pelanggan → kartu barang (jenis barang, foto) berisi treatment (layanan) → jenis antar-jemput (ongkir & pengantar muncul hanya untuk luar area) → metode bayar → total → Simpan |
 | Detail Order | semua | Info pelanggan, item + foto + status pengerjaan, tombol "Ambil job" / "Lepas job" dan "Tandai sudah dikerjakan" per treatment, dropdown teknisi (owner), total, tombol Kirim Nota WA, Tandai Selesai (owner) |
-| Pengeluaran | semua | Form singkat + daftar pengeluaran |
+| Pengeluaran | owner | Form singkat + daftar pengeluaran |
 | Fee Saya | semua | Total fee & ongkir periode ini + rincian |
 | Dashboard | owner | Pemilih periode, kartu ringkas, grafik pendapatan harian, grafik pengeluaran per kategori, rekap fee per orang, layanan terlaris |
 | Layanan | owner | Tabel layanan, harga, fee; tambah/ubah/nonaktifkan |
 | Pengguna | owner | Tabel pengguna; tambah, nonaktifkan, reset password |
 
-Navigasi: bottom navigation di HP (Order, Pengeluaran, Fee Saya, Dashboard untuk owner, Menu), sidebar di laptop.
+Navigasi: bottom navigation di HP (Order, Pengeluaran untuk owner, Fee Saya, Dashboard untuk owner, Menu), sidebar di laptop.
 
 ## 13. Jadwal
 

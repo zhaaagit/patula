@@ -1,6 +1,6 @@
 # Patula.co SIM
 
-Web internal untuk usaha cuci sepatu Patula.co (owner + staf): order multi-item, foto barang, nota WhatsApp, fee teknisi & ongkir, pengeluaran, dan laporan. Prototipe tugas akhir mata kuliah Sistem Informasi Manajemen. Acuan lengkap: `PRD.md`; kontrak API: `API.md`.
+Web internal untuk usaha cuci sepatu Patula.co (owner + staf): order multi-item, foto barang, nota WhatsApp, fee teknisi & ongkir, pengeluaran (khusus owner), dan laporan. Prototipe tugas akhir mata kuliah Sistem Informasi Manajemen. Acuan lengkap: `PRD.md`; kontrak API: `API.md`.
 
 **Stack:** React 18 + Vite + Tailwind + Recharts · Cloudflare Pages Functions · Google Sheets API v4 (database) · Cloudflare R2 (foto).
 

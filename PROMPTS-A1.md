@@ -147,14 +147,14 @@ Baca PRD F-05, §11 (upload, foto), dan CLAUDE.md.
 ```
 Baca PRD F-09, F-10, F-11, F-12, BR-09 s.d. BR-11, dan CLAUDE.md. Endpoint ini dipakai halaman milik A2; ikuti format di API.md persis (jika ada yang harus berubah, perbarui API.md dan catat di NOTES-A2.md).
 
-- GET/POST /api/expenses: staf hanya melihat miliknya, owner melihat semua; nominal > 0; kategori dari daftar awal F-09.
+- GET/POST /api/expenses (owner saja; staf 403): daftar semua pengeluaran + tambah; nominal > 0; kategori dari daftar awal F-09.
 - GET /api/fees/me?from=&to=: default bulan ini (WIB), total fee + total ongkir + rincian per order, hanya milik pengguna login.
 - GET /api/reports?from=&to= (owner): satu batchGet → calcSummary; cache di memori maks 5 menit per kombinasi from/to (cache dikosongkan saat ada tulis order/pengeluaran).
 - GET /api/reports/export?from=&to= (owner, P1): balas JSON (BUKAN file) dengan bentuk { periode, sheets: { Ringkasan: [...], Order: [...], Pengeluaran: [...], Fee: [...] } }, tiap sheet berupa array objek dengan kunci = judul kolom berbahasa Indonesia dan uang sebagai angka murni. Jangan memakai SheetJS di backend (aturan 11 CLAUDE.md).
 - Buat src/lib/exportXlsx.js: fungsi exportReport(from, to) yang memanggil endpoint di atas, memuat SheetJS dengan import('xlsx') hanya saat dipanggil, membuat 4 sheet, memberi format angka rupiah (#,##0) dan lebar kolom wajar, lalu mengunduh file Laporan-Patula-{from}_{to}.xlsx.
 - Perbarui API.md untuk endpoint export dan tulis di NOTES-A2.md: "Tombol Unduh Excel di Dashboard cukup memanggil exportReport(from, to) dari src/lib/exportXlsx.js."
 ```
-**Selesai jika:** angka laporan sama dengan hitungan manual di data uji, staf mendapat 403 di `/api/reports` dan `/api/reports/export`, file `.xlsx` hasil `exportReport()` bisa dibuka di Excel dengan 4 sheet, dan `npm run build` menunjukkan SheetJS ada di chunk terpisah (bukan di bundle utama).
+**Selesai jika:** angka laporan sama dengan hitungan manual di data uji, staf mendapat 403 di `/api/expenses`, `/api/reports` dan `/api/reports/export`, file `.xlsx` hasil `exportReport()` bisa dibuka di Excel dengan 4 sheet, dan `npm run build` menunjukkan SheetJS ada di chunk terpisah (bukan di bundle utama).
 
 ---
 
@@ -165,7 +165,7 @@ Baca PRD §12 (navigasi), NFR-01, dan CLAUDE.md.
 
 - src/App.jsx: semua route PRD §12. Halaman milik A2 (Services, Expenses, MyFees, Dashboard) cukup diimpor dari src/pages; jika filenya belum ada, buat placeholder satu baris saja dan beri tahu A2.
 - AuthProvider + RequireAuth + RequireRole: panggil /api/me saat app dibuka; belum login → /login; staf membuka halaman owner → arahkan ke /orders.
-- src/components/layout/: bottom navigation di HP (Order, Pengeluaran, Fee Saya, Dashboard khusus owner, Menu) dan sidebar di ≥ 1024 px. Menu berisi Layanan, Pengguna (owner), dan Logout.
+- src/components/layout/: bottom navigation di HP (Order, Pengeluaran khusus owner, Fee Saya, Dashboard khusus owner, Menu) dan sidebar di ≥ 1024 px. Menu berisi Layanan, Pengguna (owner), dan Logout.
 - Komponen dasar di src/components/ui/: Button (≥ 44 px), Input, Select, Card, Spinner, Toast.
 ```
 **Selesai jika:** navigasi tampil rapi di lebar 360 px dan di laptop, dan menu owner tidak muncul untuk staf.
@@ -209,8 +209,8 @@ Baca PRD §3 dan CLAUDE.md. Buat TEST-SCENARIO.md berisi skenario uji manual end
 2. Staf login → order baru 2 item (2 teknisi berbeda), antar_berbayar ongkir 10.000 → nota WA sesuai Lampiran B.
 3. Order ambil_sendiri dan antar_gratis masing-masing satu.
 4. Tandai Selesai → cek Fee_Staf (fee per teknisi + ongkir ke pengantar).
-5. Catat 2 pengeluaran.
-6. Staf membuka /api/reports → 403; staf hanya melihat fee miliknya.
+5. Owner mencatat 2 pengeluaran.
+6. Staf membuka /api/reports → 403, /api/expenses → 403; staf hanya melihat fee miliknya.
 7. Owner membuka dashboard → laba = subtotal − fee − pengeluaran; rekap jenis antar 1/1/1.
 Laporkan hasil tiap langkah (lolos/gagal) dan perbaiki yang gagal.
 ```

@@ -55,4 +55,14 @@ describe('mock API', () => {
     const s = r.ringkasan;
     expect(s.laba_bersih).toBe(s.pendapatan - s.total_fee - s.total_pengeluaran);
   });
+
+  it('pengeluaran khusus owner: staf 403, owner boleh', async () => {
+    const asli = globalThis.localStorage;
+    globalThis.localStorage = { getItem: () => 'USR-02', setItem: () => {} }; // staf
+    await expect(m.getExpenses()).rejects.toMatchObject({ status: 403 });
+    await expect(m.createExpense({ kategori: 'Sewa', nominal: 1000 })).rejects.toMatchObject({ status: 403 });
+    globalThis.localStorage = { getItem: () => 'USR-01', setItem: () => {} }; // owner
+    expect((await m.getExpenses()).kategori).toHaveLength(7);
+    globalThis.localStorage = asli;
+  });
 });

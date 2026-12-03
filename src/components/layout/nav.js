@@ -2,7 +2,7 @@
 // Layanan & Pengguna di HP berada di halaman Menu; di laptop langsung di sidebar.
 export const NAV_UTAMA = [
   { to: '/orders', label: 'Order', icon: 'order' },
-  { to: '/expenses', label: 'Pengeluaran', icon: 'expense' },
+  { to: '/expenses', label: 'Pengeluaran', icon: 'expense', owner: true },
   { to: '/fees', label: 'Fee Saya', icon: 'fee' },
   { to: '/dashboard', label: 'Dashboard', icon: 'dashboard', owner: true },
 ];

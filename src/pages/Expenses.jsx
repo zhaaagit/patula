@@ -130,9 +130,7 @@ export default function Expenses() {
         <div>
           <h1 className="text-xl font-bold text-slate-900">Pengeluaran</h1>
           <p className="text-xs text-slate-500">
-            {user?.peran === 'owner'
-              ? 'Seluruh catatan pengeluaran operasional outlet'
-              : 'Catatan pengeluaran operasional yang Anda input'}
+            Seluruh catatan pengeluaran operasional outlet
           </p>
         </div>
         {!tampilForm && (

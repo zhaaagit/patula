@@ -913,11 +913,10 @@ function expenseView(e, namaUser) {
   };
 }
 
-function listExpenses({ url, user, data }) {
+function listExpenses({ url, data }) {
   const { from, to } = periodFrom(url);
   const namaUser = new Map(data.Pengguna.map((u) => [u.id_pengguna, u.nama]));
   const expenses = data.Pengeluaran.filter((e) => inRange(e.tanggal, from, to))
-    .filter((e) => user.peran === 'owner' || e.id_pencatat === user.id_pengguna)
     .sort((a, b) => String(b.tanggal).localeCompare(String(a.tanggal)) || String(b.id_pengeluaran).localeCompare(String(a.id_pengeluaran)))
     .map((e) => expenseView(e, namaUser));
   return json({ from, to, kategori: KATEGORI_PENGELUARAN, expenses });
@@ -1098,8 +1097,8 @@ const routes = [
   ['POST', 'upload', requireAuth(uploadFoto, { sheets: ['Order', 'Detail_Order'] })],
   ['GET', 'foto/*', requireAuth(getFoto)],
 
-  ['GET', 'expenses', requireAuth(listExpenses, { sheets: ['Pengeluaran'] })],
-  ['POST', 'expenses', requireAuth(createExpense, { sheets: ['Pengeluaran'] })],
+  ['GET', 'expenses', requireRole('owner', listExpenses, { sheets: ['Pengeluaran'] })],
+  ['POST', 'expenses', requireRole('owner', createExpense, { sheets: ['Pengeluaran'] })],
 
   ['GET', 'fees/me', requireAuth(myFees, { sheets: ['Fee_Staf'] })],
 
